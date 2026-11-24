@@ -33,6 +33,7 @@ import { useRequireAuth, useUserInitial, useHasPermission } from "@/lib/user";
 import { istToday } from "@/app/modules/customer-returns/_dates";
 import { clampAsOf, isPastView } from "@/lib/stock-take-as-of";
 import { NewArticleDialog } from "@/components/stock-take/NewArticleDialog";
+import { FloorCheckCard } from "@/components/stock-take/FloorCheckCard";
 import {
   createStockTransaction,
   fetchLatestStock,
@@ -530,6 +531,13 @@ function StockAdjustScreen() {
                       : `From your profile access — ${floorOptions.length} floor${floorOptions.length === 1 ? "" : "s"} assigned to you in ${warehouseLabel(warehouse, scope.warehouse_labels)}.`}
               </p>
             </section>
+
+            {/* Today's stock take for this floor: entries posted, or "checked, no
+                movement" for the inventory manager to approve. Today only. */}
+            {warehouse && location && !viewingPast && (
+              <FloorCheckCard key={`${warehouse}|${location}`} warehouse={warehouse} floor={location}
+                              refreshKey={data ? `${data.totals.entries}-${data.totals.transactions}` : undefined} />
+            )}
 
             {viewingPast && (
               <section className="bg-white border border-[var(--aws-orange)] rounded-md p-3 mb-3 text-[13px] flex items-center justify-between gap-3">

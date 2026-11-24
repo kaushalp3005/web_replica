@@ -380,6 +380,14 @@ export default function StockTakeLandingPage() {
               >
                 Show transactions
               </button>
+              {/* Each floor's day: stock posted, or "checked, no movement" and
+                  its approval by the inventory manager. */}
+              <button
+                onClick={() => router.push("/modules/stock-take/floor-checks")}
+                className="h-8 px-3 rounded-[2px] border border-[var(--aws-border-strong)] bg-white text-[13px] font-medium hover:border-[var(--aws-orange)]"
+              >
+                Daily floor checks
+              </button>
               {/* Current stock as on screen, per warehouse and floor — every
                   warehouse including the cold stores, and every floor. */}
               <button

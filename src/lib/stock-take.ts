@@ -728,3 +728,107 @@ export async function downloadStockExcel(
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return { rows, filename };
 }
+
+// ── Daily floor checks (backend migration 142) ─────────────────────────────
+// A floor where nothing moved has nothing to post, so its last entry date goes
+// stale. Instead the floor reports "checked, no movement" for today (needs
+// `create`, the right to post there) and an inventory manager approves or
+// rejects it (needs `approve`), here or from the WhatsApp notice. No stock
+// figure changes either way.
+
+export type FloorCheckStatus = "pending" | "approved" | "rejected";
+/** What a floor's day adds up to. `entries` wins: posting stock is a stock take. */
+export type FloorDayState = "entries" | "approved" | "pending" | "rejected" | "none";
+
+export interface FloorCheck {
+  check_id: number;
+  check_day: string;
+  warehouse: string;
+  floor_name: string;
+  floor_label: string;
+  status: FloorCheckStatus;
+  note: string | null;
+  checked_by: string;
+  checked_by_user_id: number | null;
+  checked_at: string;
+  /** 1, plus 1 each time the floor reported again after a rejection. */
+  submissions: number;
+  decided_by: string | null;
+  decided_by_user_id: number | null;
+  decided_at: string | null;
+  decided_via: "erp" | "whatsapp" | null;
+  reject_reason: string | null;
+}
+
+export interface FloorDayStatus {
+  warehouse: string;
+  warehouse_label: string;
+  floor: string;
+  floor_label: string;
+  last_entry_at: string | null;
+  last_entry_by: string | null;
+  entries_on_day: number;
+  check: FloorCheck | null;
+  state: FloorDayState;
+  /** The later of the last entry and the day's approved check. */
+  last_activity_at: string | null;
+}
+
+export interface FloorChecksResponse {
+  day: string;
+  today: string;
+  /** False until migration 142 is on the database; the list then has no checks. */
+  checks_installed: boolean;
+  floors: FloorDayStatus[];
+}
+
+export async function fetchFloorChecks(
+  q: { day?: string; warehouse?: string } = {},
+  signal?: AbortSignal,
+): Promise<FloorChecksResponse> {
+  const p = new URLSearchParams();
+  if (q.day) p.set("day", q.day);
+  if (q.warehouse) p.set("warehouse", q.warehouse);
+  const qs = p.toString();
+  const res = await apiFetch(`${TXN_BASE}/floor-checks${qs ? `?${qs}` : ""}`, { signal });
+  if (!res.ok) throw new Error(await readApiErrorMessage(res, `Floor checks HTTP ${res.status}`));
+  return (await res.json()) as FloorChecksResponse;
+}
+
+/** Report "checked, no movement" for one of your floors, for today. */
+export async function reportFloorCheck(input: {
+  warehouse: string;
+  floor: string;
+  note?: string;
+}): Promise<FloorCheck> {
+  const res = await apiFetch(`${TXN_BASE}/floor-checks`, {
+    method: "POST",
+    body: JSON.stringify({ warehouse: input.warehouse, floor: input.floor, note: input.note || null }),
+  });
+  if (!res.ok) throw new Error(await readApiErrorMessage(res, `Report check HTTP ${res.status}`));
+  return (await res.json()) as FloorCheck;
+}
+
+/** Approve or reject a pending check. Needs `approve` (inventory managers). */
+export async function decideFloorCheck(
+  checkId: number,
+  decision: "approve" | "reject",
+  reason?: string,
+): Promise<FloorCheck> {
+  const res = await apiFetch(`${TXN_BASE}/floor-checks/${checkId}/decision`, {
+    method: "POST",
+    body: JSON.stringify({ decision, reason: reason || null }),
+  });
+  if (!res.ok) throw new Error(await readApiErrorMessage(res, `Decision HTTP ${res.status}`));
+  return (await res.json()) as FloorCheck;
+}
+
+/** "2026-11-23T04:45:00+00:00" -> "23 Nov, 10:15" in the reader's own zone. */
+export function formatDayTime(iso: string | null | undefined): string {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  const M = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getDate())} ${M[d.getMonth()]}, ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
