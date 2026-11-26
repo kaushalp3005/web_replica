@@ -384,3 +384,105 @@ export function dispositionLabel(disposition: string): string {
   const s = disposition.replace(/[_-]+/g, " ").trim();
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+// ── WhatsApp ─────────────────────────────────────────────────────────────────
+
+/** One WhatsApp message to or from a party. */
+export interface WhatsAppMessage {
+  id: string;
+  /** due: the payment-due message · reminder: a gentle reminder · tap: the customer
+   *  tapped a button · text / photo: the customer wrote back. */
+  kind: "due" | "reminder" | "tap" | "text" | "photo" | string;
+  direction: "out" | "in";
+  /** Out only: "sent" or "failed". */
+  status: string | null;
+  /** ISO 8601 with the IST offset. */
+  at: string;
+  isTest: boolean;
+  /** YYYY-MM-DD. */
+  promiseDate: string | null;
+  invoiceNumber: string | null;
+  sentBy: string | null;
+  /** The button tapped: "paid" or "accounts". */
+  tap: string | null;
+  text: string | null;
+  error: string | null;
+}
+
+export interface SentDueMessage {
+  /** The number it went to — the test phone in test mode. */
+  to: string;
+  isTest: boolean;
+  promiseDate: string | null;
+  invoiceNumber: string | null;
+}
+
+const whatsappUrl = (partyKey: string) => `/api/collections/whatsapp?party=${encodeURIComponent(partyKey)}`;
+
+/** Most characters the invoice numbers may take together in one message
+ *  (the backend's whatsapp.MAX_INVOICE_CHARS). */
+export const MAX_INVOICE_CHARS = 300;
+
+/** The invoice numbers as the message will show them: "CF/1, CF/2". Each box
+ *  may hold several (split by commas, semicolons or lines); repeats are dropped,
+ *  ignoring case. The same rule as the backend's whatsapp.join_invoices. */
+export function joinInvoices(values: readonly string[]): string {
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const value of values) {
+    for (const part of value.split(/[,;\n\r]+/)) {
+      const n = part.split(/\s+/).filter(Boolean).join(" ");
+      if (n && !seen.has(n.toLowerCase())) {
+        seen.add(n.toLowerCase());
+        kept.push(n);
+      }
+    }
+  }
+  return kept.join(", ");
+}
+
+/** Send the party the payment-due WhatsApp message now, with every invoice
+ *  number given (none is fine). The backend refuses — with a message worth
+ *  showing — when there is nothing outstanding, no mobile number, one was sent
+ *  minutes ago, the invoices are too long for one message, or WhatsApp turned
+ *  it down. */
+export async function sendDueMessage(party: DpdParty, invoiceNumbers: readonly string[]): Promise<SentDueMessage> {
+  const res = await collectionsFetch(whatsappUrl(party.id), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ invoice_numbers: invoiceNumbers.map((n) => n.trim()).filter(Boolean) }),
+  });
+  if (!res.ok) throw new Error(await readApiErrorMessage(res, `Couldn't send the message (HTTP ${res.status}).`));
+  const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  const to = data ? text(data.to) : null;
+  if (!data || !to) throw new Error("The message was sent but no reply came back.");
+  return { to, isTest: data.is_test === true, promiseDate: text(data.promise_date), invoiceNumber: text(data.invoice_number) };
+}
+
+/** A party's WhatsApp messages, newest first. */
+export async function fetchWhatsAppMessages(partyKey: string, signal?: AbortSignal): Promise<WhatsAppMessage[]> {
+  const res = await collectionsFetch(whatsappUrl(partyKey), { signal });
+  if (!res.ok) throw new Error(await readApiErrorMessage(res, `Couldn't load the WhatsApp messages (HTTP ${res.status}).`));
+  const data = (await res.json().catch(() => null)) as { items?: unknown } | null;
+  const items = Array.isArray(data?.items) ? data.items : [];
+  return items.flatMap((v): WhatsAppMessage[] => {
+    const r = v !== null && typeof v === "object" ? (v as Record<string, unknown>) : null;
+    const id = r ? text(r.id) : null;
+    const at = r ? text(r.at) : null;
+    if (!r || !id || !at) return [];
+    return [{
+      id,
+      kind: text(r.kind) ?? "",
+      direction: r.direction === "in" ? "in" : "out",
+      status: text(r.status),
+      at,
+      isTest: r.is_test === true,
+      promiseDate: text(r.promise_date),
+      invoiceNumber: text(r.invoice_number),
+      sentBy: text(r.sent_by),
+      tap: text(r.tap),
+      text: text(r.text),
+      error: text(r.error),
+    }];
+  });
+}

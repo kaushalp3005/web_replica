@@ -2,7 +2,8 @@
 
 // The "Call now" sheet for one party. Its main action hands the call to the
 // Sarvam Collections agent (_AgentCall.tsx); dialling the number yourself is
-// still there. Under them: the contact number, which can be changed here
+// still there. Next comes WhatsApp (_WhatsAppDue.tsx): "Send due message" and
+// the party's recent messages. Under them: the contact number, which can be changed here
 // (_ContactNumber.tsx), the dues to talk about and the collection remarks, so
 // whoever is on the call has it all in front of them.
 //
@@ -20,6 +21,7 @@ import {
 } from "@/lib/debtors";
 import { AgeingBar, PhoneIcon, Remark, Swatch, isFlag } from "./_ui";
 import { AgentCall } from "./_AgentCall";
+import { WhatsAppDue } from "./_WhatsAppDue";
 import { ContactNumber } from "./_ContactNumber";
 import { useDebtorsAccess } from "./_access";
 import type { DimensionDef } from "./_sections";
@@ -106,6 +108,8 @@ export function CallDialog({
               dialable={numbers.length > 0}
               onViewSummary={() => onViewSummary(party)}
             />
+
+            <WhatsAppDue key={`wa-${party.id}`} party={party} canSend={access.call} sendable={numbers.length > 0} />
 
             <ContactNumber
               key={party.id}
