@@ -18,7 +18,7 @@ function check(name: string, got: unknown, want: unknown) {
 
 // ── the lists ──
 check("every site a filter offers: the To sites, then the legacy Cold Storage", ALL_SITES,
-  ["W202", "A185", "A101", "A68", "F53", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "Cold Storage"]);
+  ["W202", "A185", "A101", "A68", "F53", "Unazo", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "Cold Storage"]);
 check("the legacy cold From is 'Cold Storage'", LEGACY_COLD_SITE, "Cold Storage");
 check("Savla Bond and Eskimo are To sites; Cold Storage is not",
   [TO_SITES.includes("Savla Bond"), TO_SITES.includes("Eskimo"), TO_SITES.includes("Cold Storage")], [true, true, false]);

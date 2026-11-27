@@ -36,7 +36,7 @@ check("empty gives empty", [factoryUnitGroup(""), factoryUnitGroup(null), factor
 
 // The form's choices: the old nine codes as they were stored, plus Savla Bond and Eskimo.
 check("factory units", FACTORY_UNITS,
-  ["W202", "A185", "A101", "A68", "F53", "Rishi", "D-39", "D-514", "Savla Bond", "Supreme", "Eskimo"]);
+  ["W202", "A185", "A101", "A68", "F53", "Unazo", "Rishi", "D-39", "D-514", "Savla Bond", "Supreme", "Eskimo"]);
 check("every old choice is still offered, spelled as before",
   ["W202", "A185", "A68", "F53", "A101", "D-39", "D-514", "Rishi", "Supreme"].every((w) => FACTORY_UNITS.includes(w)), true);
 check("no legacy Cold Storage choice", FACTORY_UNITS.some((w) => factoryUnitGroup(w) === "Cold Storage"), false);

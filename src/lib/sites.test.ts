@@ -33,6 +33,7 @@ const SPELLINGS: [string, string][] = [
   ["A185", "A185"], ["A-185", "A185"], ["Warehouse A185", "A185"], ["A185 Cold", "A185"], ["A-185 Cold", "A185"],
   ["A101", "A101"], ["Warehouse A101", "A101"], ["A68", "A68"], ["A-68", "A68"], ["Warehouse A68", "A68"],
   ["F53", "F53"], ["Warehouse F53", "F53"], ["APMC F53", "F53"], ["apmc-f53", "F53"],
+  ["Unazo", "Unazo"], ["UNAZO", "Unazo"], ["Unazo Corporation", "Unazo"], ["unazo-corporation", "Unazo"],
   ["Rishi", "Rishi"], ["RISHI", "Rishi"], ["Rishi Cold", "Rishi"], ["Rishi Cold Storage", "Rishi"],
   ["Rishi Cold Storage Pvt Ltd", "Rishi"],
   ["Savla D-39", "Savla D-39"], ["savla d39", "Savla D-39"], ["savla-d-39", "Savla D-39"], ["D-39", "Savla D-39"],
@@ -98,10 +99,10 @@ check("Savla Bond's spellings stay out of Savla D-39",
   siteAliases("Savla D-39").map(siteKey).includes("SAVLABOND"), false);
 
 // ── lists ──
-check("warehouse sites", WAREHOUSE_SITES, ["W202", "A185", "A101", "A68", "F53"]);
+check("warehouse sites", WAREHOUSE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo"]);
 check("cold sites", COLD_SITES, ["Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo"]);
-check("to sites", TO_SITES, ["W202", "A185", "A101", "A68", "F53", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo"]);
-check("grantable codes", GRANTABLE_SITES, ["W202", "A185", "A101", "A68", "F53", "Rishi", "D-39", "D-514", "Savla Bond", "Supreme", "Eskimo"]);
+check("to sites", TO_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo"]);
+check("grantable codes", GRANTABLE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "Rishi", "D-39", "D-514", "Savla Bond", "Supreme", "Eskimo"]);
 check("Cold Storage is in no list",
   [TO_SITES, COLD_SITES, WAREHOUSE_SITES, GRANTABLE_SITES].map((list) => list.some((s) => sameSite(s, "Cold Storage"))),
   [false, false, false, false]);
