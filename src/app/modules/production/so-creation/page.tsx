@@ -40,6 +40,7 @@ import {
 import { BackLink } from "@/components/BackLink";
 import { SoChrome } from "./_chrome";
 import { firstRowPerLine, selectAllClick, selectAllState, selectableLineIds } from "./selectAll";
+import { linesForArticles, pinnedFirst } from "./filterHelpers";
 
 const PAGE_SIZE = 50;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -86,6 +87,13 @@ function normaliseLines(raw: SoRow["lines"]): NormalisedLineEntry[] {
     return (raw as SoLineEntry[]).map((e) => ({ line: e.line, gst_recon: e.gst_recon ?? undefined }));
   }
   return (raw as SoLine[]).map((l) => ({ line: l, gst_recon: undefined }));
+}
+
+// An SO's line count for the list: "1 of 16" while the Article filter narrows it.
+function linesLabel(row: SoRow, articleFilter: string[]): string {
+  const total = row.total_lines ?? row.line_count ?? row.lines?.length ?? 0;
+  if (articleFilter.length === 0) return String(total);
+  return `${linesForArticles(normaliseLines(row.lines), articleFilter).length} of ${total}`;
 }
 
 // Advanced filter spec — mirrors so-view.js.advFields exactly. The
@@ -451,9 +459,10 @@ export default function SoCreationPage() {
   // the list already ships each SO's lines. When the whole SO is selected the
   // click clears it; otherwise it adds the articles not yet selected, resolved
   // in ONE batched lookup instead of one per article. Articles not yet synced
-  // into fulfillment are left unticked and counted in a single message.
+  // into fulfillment are left unticked and counted in a single message. With
+  // the Article filter on, "all" means the SO's articles that match it.
   async function onToggleAllLines(row: SoRow) {
-    const ids = selectableLineIds(normaliseLines(row.lines).map((e) => e.line));
+    const ids = selectableLineIds(linesForArticles(normaliseLines(row.lines), article).map((e) => e.line));
     const click = selectAllClick(ids, selectedLineIds);
     if (click.action === "clear") {
       for (const id of click.ids) {
@@ -1178,6 +1187,7 @@ export default function SoCreationPage() {
         selectedLineIds={selectedLineIds}
         onToggleLine={onToggleLine}
         onToggleAllLines={onToggleAllLines}
+        articleFilter={article}
         syncVersion={syncVersion}
         onEditHeader={(soId) => router.push(`/modules/production/so-creation/manual-update/${soId}?section=header`)}
         onEditLines={(soId) => router.push(`/modules/production/so-creation/manual-update/${soId}?section=lines`)}
@@ -1612,6 +1622,9 @@ function MultiSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
+  // What was ticked when the list opened: listed first. Taken on opening, not
+  // live, so a row doesn't jump to the top under the pointer as it is ticked.
+  const [pinned, setPinned] = useState<string[]>([]);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1622,11 +1635,17 @@ function MultiSelect({
     return () => document.removeEventListener("mousedown", onDoc);
   }, []);
 
+  function onTrigger() {
+    if (!open) setPinned(value);
+    setOpen(!open);
+  }
+
   const visible = useMemo(() => {
+    const ordered = pinnedFirst(options, pinned);
     const lc = q.trim().toLowerCase();
-    if (!lc) return options;
-    return options.filter((o) => o.toLowerCase().includes(lc));
-  }, [q, options]);
+    if (!lc) return ordered;
+    return ordered.filter((o) => o.toLowerCase().includes(lc));
+  }, [q, options, pinned]);
 
   function toggle(v: string) {
     onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v]);
@@ -1645,7 +1664,7 @@ function MultiSelect({
     <div ref={ref} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={onTrigger}
         className={[
           "h-8 px-3 text-[12px] rounded-[2px] border flex items-center gap-1.5 max-w-[220px]",
           active
@@ -1762,6 +1781,10 @@ function AdvancedFilterPanel({
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
+  // The panel mounts on opening: what was ticked then is listed first in each
+  // field (taken once, so a chip doesn't jump to the front as it is clicked).
+  const [pinned] = useState<Record<string, string[]>>(() =>
+    Object.fromEntries(Object.entries(filters).map(([k, s]) => [k, [...s]])));
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     function onDoc(e: MouseEvent) {
@@ -1796,7 +1819,7 @@ function AdvancedFilterPanel({
       {ADV_FIELDS.map((f) => {
         const optsRaw = (options?.[f.optionKey] ?? []).filter(Boolean);
         if (optsRaw.length === 0) return null;
-        const sorted = [...optsRaw].sort();
+        const sorted = pinnedFirst([...optsRaw].sort(), pinned[f.key as string] ?? []);
         const fieldMatch = !lcQ || f.label.toLowerCase().includes(lcQ);
         const filtered = sorted.filter((v) => fieldMatch || v.toLowerCase().includes(lcQ));
         if (filtered.length === 0) return null;
@@ -1854,7 +1877,7 @@ function AdvancedFilterPanel({
 function SoTable({
   rows, loading, error, sortBy, sortOrder, onSort,
   expanded, onToggle, seesCost, canEdit,
-  selectedLineIds, onToggleLine, onToggleAllLines, syncVersion,
+  selectedLineIds, onToggleLine, onToggleAllLines, articleFilter, syncVersion,
   onEditHeader, onEditLines,
 }: {
   rows: SoRow[];
@@ -1880,6 +1903,9 @@ function SoTable({
   onToggleLine: (soLineId: number, line: SoLine) => void;
   // Select / clear every article of one SO from its (possibly collapsed) row.
   onToggleAllLines: (row: SoRow) => Promise<void>;
+  // The toolbar's Article filter: each SO shows (and "Select all" takes) only
+  // its lines for these articles. Empty = every line.
+  articleFilter: string[];
   // Bumped on every Sync so each expanded SO's pending-qty effect re-fetches.
   syncVersion: number;
   onEditHeader: (soId: number) => void;
@@ -1920,6 +1946,7 @@ function SoTable({
               selectedLineIds={selectedLineIds}
               onToggleLine={onToggleLine}
               onToggleAllLines={onToggleAllLines}
+              articleFilter={articleFilter}
               syncVersion={syncVersion}
               onEditHeader={() => row.so_id != null && onEditHeader(row.so_id)}
               onEditLines={() => row.so_id != null && onEditLines(row.so_id)}
@@ -1974,6 +2001,7 @@ function SoTable({
                     selectedLineIds={selectedLineIds}
                     onToggleLine={onToggleLine}
                     onToggleAllLines={onToggleAllLines}
+                    articleFilter={articleFilter}
                     syncVersion={syncVersion}
                     onEditHeader={() => row.so_id != null && onEditHeader(row.so_id)}
                     onEditLines={() => row.so_id != null && onEditLines(row.so_id)}
@@ -1997,7 +2025,7 @@ function SoTable({
 
 function SoMobileCard({
   row, isOpen, onToggle, seesCost, canEdit,
-  selectedLineIds, onToggleLine, onToggleAllLines, syncVersion,
+  selectedLineIds, onToggleLine, onToggleAllLines, articleFilter, syncVersion,
   onEditHeader, onEditLines,
 }: {
   row: SoRow;
@@ -2008,6 +2036,7 @@ function SoMobileCard({
   selectedLineIds: Set<number>;
   onToggleLine: (soLineId: number, line: SoLine) => void;
   onToggleAllLines: (row: SoRow) => Promise<void>;
+  articleFilter: string[];
   syncVersion: number;
   onEditHeader: () => void;
   onEditLines: () => void;
@@ -2043,11 +2072,11 @@ function SoMobileCard({
           <p className="text-[13px] text-[var(--text-primary)] truncate" title={customer}>{customer}</p>
           <div className="flex items-center justify-between gap-2 mt-1">
             <span className="text-[11px] text-[var(--text-muted)]">
-              {row.company || "—"} · {row.total_lines ?? row.line_count ?? row.lines?.length ?? 0} line{(row.total_lines ?? 0) === 1 ? "" : "s"}
+              {row.company || "—"} · {linesLabel(row, articleFilter)} line{(row.total_lines ?? 0) === 1 ? "" : "s"}
             </span>
             <div className="shrink-0 flex items-center gap-3">
               <GstSegBar row={row} />
-              <SoSelectAll row={row} selectedLineIds={selectedLineIds} onToggleAll={onToggleAllLines} />
+              <SoSelectAll row={row} selectedLineIds={selectedLineIds} onToggleAll={onToggleAllLines} articleFilter={articleFilter} />
             </div>
           </div>
         </div>
@@ -2079,6 +2108,7 @@ function SoMobileCard({
             seesCost={seesCost}
             selectedLineIds={selectedLineIds}
             onToggleLine={onToggleLine}
+            articleFilter={articleFilter}
             syncVersion={syncVersion}
           />
         </div>
@@ -2120,7 +2150,7 @@ function Th({
 
 function SoTableRow({
   row, isOpen, onToggle, seesCost, canEdit,
-  selectedLineIds, onToggleLine, onToggleAllLines, syncVersion,
+  selectedLineIds, onToggleLine, onToggleAllLines, articleFilter, syncVersion,
   onEditHeader, onEditLines,
 }: {
   row: SoRow;
@@ -2131,6 +2161,7 @@ function SoTableRow({
   selectedLineIds: Set<number>;
   onToggleLine: (soLineId: number, line: SoLine) => void;
   onToggleAllLines: (row: SoRow) => Promise<void>;
+  articleFilter: string[];
   syncVersion: number;
   onEditHeader: () => void;
   onEditLines: () => void;
@@ -2169,11 +2200,11 @@ function SoTableRow({
           {row.common_customer_name || row.customer_name || "—"}
         </td>
         <td className="px-3 py-2 whitespace-nowrap">{row.company || "—"}</td>
-        <td className="px-3 py-2 whitespace-nowrap">{row.total_lines ?? row.line_count ?? row.lines?.length ?? 0}</td>
+        <td className="px-3 py-2 whitespace-nowrap">{linesLabel(row, articleFilter)}</td>
         <td className="px-3 py-2">
           <div className="flex items-center gap-4">
             <GstSegBar row={row} />
-            <SoSelectAll row={row} selectedLineIds={selectedLineIds} onToggleAll={onToggleAllLines} />
+            <SoSelectAll row={row} selectedLineIds={selectedLineIds} onToggleAll={onToggleAllLines} articleFilter={articleFilter} />
           </div>
         </td>
         <td className="px-3 py-2 relative">
@@ -2208,6 +2239,7 @@ function SoTableRow({
               seesCost={seesCost}
               selectedLineIds={selectedLineIds}
               onToggleLine={onToggleLine}
+              articleFilter={articleFilter}
               syncVersion={syncVersion}
             />
           </td>
@@ -2264,13 +2296,15 @@ function GstSegBar({ row }: { row: SoRow }) {
 // "Select all" beside the GST bar: ticks every article of this SO without
 // expanding it — the list already ships the SO's lines. Shows a dash when only
 // some are ticked (a click adds the rest); clicking a fully ticked SO clears it.
-function SoSelectAll({ row, selectedLineIds, onToggleAll }: {
+// With the Article filter on it counts and takes only the matching articles.
+function SoSelectAll({ row, selectedLineIds, onToggleAll, articleFilter }: {
   row: SoRow;
   selectedLineIds: Set<number>;
   onToggleAll: (row: SoRow) => Promise<void>;
+  articleFilter: string[];
 }) {
   const [busy, setBusy] = useState(false);
-  const ids = selectableLineIds(normaliseLines(row.lines).map((e) => e.line));
+  const ids = selectableLineIds(linesForArticles(normaliseLines(row.lines), articleFilter).map((e) => e.line));
   if (ids.length === 0) return null;
   const state = selectAllState(ids, selectedLineIds);
   const picked = ids.filter((id) => selectedLineIds.has(id)).length;
@@ -2285,7 +2319,9 @@ function SoSelectAll({ row, selectedLineIds, onToggleAll }: {
   return (
     <label
       className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] whitespace-nowrap cursor-pointer select-none"
-      title={state === "all" ? "Clear all articles of this SO" : "Select all articles of this SO"}
+      title={articleFilter.length
+        ? (state === "all" ? "Clear this SO's filtered articles" : "Select this SO's articles that match the Article filter")
+        : (state === "all" ? "Clear all articles of this SO" : "Select all articles of this SO")}
     >
       <input
         type="checkbox"
@@ -2302,10 +2338,12 @@ function SoSelectAll({ row, selectedLineIds, onToggleAll }: {
 }
 
 function SoLineDetail({
-  row, seesCost, selectedLineIds, onToggleLine, syncVersion,
+  row, seesCost, selectedLineIds, onToggleLine, articleFilter, syncVersion,
 }: {
   row: SoRow;
   seesCost: boolean;
+  // The toolbar's Article filter: only these articles' lines are listed.
+  articleFilter: string[];
   // Page-level article selection (so_line_id) + toggler. Selection lives at
   // the page level now so checkbox state survives a collapse and bridges to
   // the plan-builder panel; checking the box selects only — it never expands
@@ -2319,7 +2357,9 @@ function SoLineDetail({
   // Backend ships the list endpoint's `lines` as [{ line, gst_recon }] but
   // the detail endpoint ships a flat SoLine[]. normaliseLines() collapses
   // both into a single shape so the column readers don't have to branch.
-  const entries = normaliseLines(row.lines);
+  // With the Article filter on, only the picked articles' lines are listed.
+  const allEntries = normaliseLines(row.lines);
+  const entries = linesForArticles(allEntries, articleFilter);
 
   // Fulfillment PENDING qty per line — resolve this SO's lines to their
   // so_fulfillment_v2 rows so each LineCard can show pending kg/pcs. Scoped to
@@ -2355,7 +2395,7 @@ function SoLineDetail({
   const meta: { label: string; value: string }[] = [
     { label: "Common customer", value: row.common_customer_name || "—" },
     { label: "Voucher type",    value: row.voucher_type || "—" },
-    { label: "Total lines",     value: String(row.total_lines ?? entries.length) },
+    { label: "Total lines",     value: String(row.total_lines ?? allEntries.length) },
     { label: "GST OK / Warn / Err", value: `${row.gst_ok ?? 0} / ${row.gst_warning ?? 0} / ${row.gst_mismatch ?? 0}` },
   ];
   return (
@@ -2368,8 +2408,16 @@ function SoLineDetail({
           </div>
         ))}
       </dl>
+      {articleFilter.length > 0 && allEntries.length > 0 ? (
+        <p className="text-[11px] text-[var(--text-secondary)] mb-2">
+          Showing {entries.length} of {allEntries.length} article{allEntries.length === 1 ? "" : "s"} on this SO —
+          the ones picked in the Article filter.
+        </p>
+      ) : null}
       {entries.length === 0 ? (
-        <p className="text-[12px] text-[var(--text-muted)] italic">No line items.</p>
+        <p className="text-[12px] text-[var(--text-muted)] italic">
+          {allEntries.length > 0 ? "None of this SO's articles is picked in the Article filter." : "No line items."}
+        </p>
       ) : (
         <div className="space-y-2">
           {entries.map(({ line, gst_recon }, i) => {
