@@ -8,7 +8,8 @@
 //   • an "+ Add Boxes" panel (Count → Generate → Save New Boxes → POST /wip-boxes)
 //     that appends more boxes to that batch (the backend counter continues);
 //   • Print all + Print range (From#–To#) + per-box print, via the client-side
-//     QR sticker printer (_qrStickerPrint: 25.4mm square, the QR and nothing else);
+//     box label printer (_boxLabelPrint: a 101.6 mm square label per box with the
+//     customer — DMart for Avenue Supermarts — article, weights, batch and QR);
 //   • pagination (10 boxes/page).
 // The parent already fetches ALL boxes, so grouping + pagination are client-side.
 
@@ -16,7 +17,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, readApiErrorMessage } from "@/lib/auth";
 import { friendlyApiError } from "@/lib/apiErrors";
 import { useHasPermission } from "@/lib/user";
-import { printQrStickers } from "./_qrStickerPrint";
+import { printBoxLabels } from "./_boxLabelPrint";
+import type { BoxLabelBox, BoxLabelContext } from "./boxLabel";
 
 const DISPLAY = 10; // boxes shown per page in a group
 
@@ -76,6 +78,7 @@ export type ProducedBox = {
   batch_id?: number | null;
   units?: number | null;
   status: string;
+  created_at?: string | null;   // when the box was made — the label's date
 };
 
 // Per-JC box counter parsed from the carton_id "<base>-<counter>" — used as the
@@ -121,11 +124,13 @@ type BoxEdit = { gross: string; net: string; batchId: string; count: string };
 type AddRow = { box_number: number; gross: string; net: string; count: string };
 
 export function SfgProducedBoxes({
-  jcId, boxes, batches, changedKeys, onReload, focusBatchId, onFocusConsumed,
+  jcId, boxes, batches, labelContext, changedKeys, onReload, focusBatchId, onFocusConsumed,
 }: {
   jcId: number;
   boxes: ProducedBox[];
   batches: BatchOpt[];
+  /** The job card's customer, article, entity and SOs, for the box labels. */
+  labelContext: BoxLabelContext;
   changedKeys?: Set<string>;   // "box:<id>.<field>" keys that were ever edited → red
   onReload: () => void;
   // One-shot cross-tab focus: when set, the matching batch card opens + scrolls
@@ -169,6 +174,7 @@ export function SfgProducedBoxes({
           jcId={jcId}
           group={g}
           batches={batches}
+          labelContext={labelContext}
           changedKeys={changedKeys}
           onReload={onReload}
           focused={focusBatchId != null && g.batchId === focusBatchId}
@@ -180,11 +186,12 @@ export function SfgProducedBoxes({
 }
 
 function BatchGroupCard({
-  jcId, group, batches, changedKeys, onReload, focused, onFocusConsumed,
+  jcId, group, batches, labelContext, changedKeys, onReload, focused, onFocusConsumed,
 }: {
   jcId: number;
   group: BatchGroup;
   batches: BatchOpt[];
+  labelContext: BoxLabelContext;
   changedKeys?: Set<string>;
   onReload: () => void;
   focused?: boolean;
@@ -325,13 +332,27 @@ function BatchGroupCard({
   // PRINTED only here. Locked (received/consumed) boxes just print, no save.
   async function saveAndPrint(boxesToPrint: ProducedBox[]) {
     if (boxesToPrint.length === 0) return;
-    // The sticker is the QR of the bare box_id only (_qrStickerPrint, 25.4mm square).
-    const labels = boxesToPrint.map((b) => b.box_id);
-    const payload = boxesToPrint
-      .filter(isEditable)
-      .map((b) => buildItem(b, true))
-      .filter((b) => Number.isFinite(b.net_weight) && b.net_weight > 0);
+    // The label carries the weights, count and batch, so it prints what is being
+    // saved (the edits) for an editable box, and the box's own values for a
+    // locked one; the QR is still the bare box_id (_boxLabelPrint, 101.6 mm square).
+    const items = new Map(boxesToPrint.filter(isEditable).map((b) => [b.box_id, buildItem(b, true)]));
+    const noNet = boxesToPrint.find((b) => {
+      const it = items.get(b.box_id);
+      return it != null && !(Number.isFinite(it.net_weight) && it.net_weight > 0);
+    });
+    if (noNet) { setMsg({ kind: "err", text: `Box #${boxNum(noNet.box_id)} has no net weight — enter it before printing; its label shows it.` }); return; }
+    const payload = [...items.values()];
     if (payload.some((p) => p.batch_id == null)) { setMsg({ kind: "err", text: "Every box must be linked to a batch before printing." }); return; }
+    const labels: BoxLabelBox[] = boxesToPrint.map((b) => {
+      const it = items.get(b.box_id);
+      return {
+        box_id: b.box_id, fg_sku_name: b.fg_sku_name, sfg_code: b.sfg_code, created_at: b.created_at,
+        net_weight: it ? it.net_weight : b.net_weight,
+        gross_weight: it ? it.gross_weight : b.gross_weight,
+        units: it ? it.units : b.units,
+        batch_code: it ? it.batch_code : b.batch_code,
+      };
+    });
     setBusy("update");
     setMsg(null);
     try {
@@ -341,7 +362,7 @@ function BatchGroupCard({
         });
         if (!res.ok) { setMsg({ kind: "err", text: await readApiErrorMessage(res, "Save before print failed") }); return; }
       }
-      await printQrStickers(labels);
+      await printBoxLabels(labels, labelContext);
       if (payload.length > 0) {
         // Drop the saved boxes' edit overlay so the reloaded server values show.
         const saved = new Set(payload.map((p) => p.box_id));

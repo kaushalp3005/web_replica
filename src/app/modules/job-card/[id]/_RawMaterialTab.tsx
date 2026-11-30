@@ -102,6 +102,7 @@ type ScanTotals = { boxes: number; net_weight: number; gross_weight: number; cou
 type Toast = { kind: "ok" | "err"; text: string } | null;
 
 const NO_ARTICLES: string[] = [];
+const SAME_NAME = (a: string | null) => a;
 
 // The scan route's refusal of a box no table knows when no article was sent:
 // 422 {detail: {error: "article_required"}}. Reads a clone, so the body is still
@@ -125,6 +126,8 @@ export function RawMaterialTab({
   issuesHeading = "RM issued (per article)",
   manualPrint = false,
   rmArticles = NO_ARTICLES,
+  displayArticle = SAME_NAME,
+  nextScanDetail = true,
 }: {
   jcId: number;
   scanTitle?: string;
@@ -135,6 +138,14 @@ export function RawMaterialTab({
   manualPrint?: boolean;
   /** This job card's BOM RM articles, Manual print's quick picks. */
   rmArticles?: string[];
+  /** The name a scanned box is SHOWN under (lib/job-card-packing-name: a packing
+   *  card shows its article for its SFG). Display only — the stored row, its
+   *  reprint and the Accounting tab's match keep the name as scanned. */
+  displayArticle?: (article: string | null) => string | null;
+  /** Without Manual print: show the "Applied to the next scan" fields (true),
+   *  or nothing (false — Boxes printing, 30 Nov 2026), where a box no table
+   *  knows is sent to the Raw Material tab's Manual print instead. */
+  nextScanDetail?: boolean;
 }) {
   const [boxes, setBoxes] = useState<BoxScan[]>([]);
   const [totals, setTotals] = useState<ScanTotals | null>(null);
@@ -158,8 +169,13 @@ export function RawMaterialTab({
   const toastTimerRef = useRef<number | null>(null);
 
   // RM issued per article. Shared with the Accounting tab's scanned column via
-  // lib/scanRollup so the two views of this number cannot drift apart.
-  const issues = useMemo<ArticleIssue[]>(() => rollupByArticle(boxes), [boxes]);
+  // lib/scanRollup so the two views of this number cannot drift apart. Rolled
+  // up under the SHOWN name, so two spellings of a packing card's SFG make one
+  // row under its article.
+  const issues = useMemo<ArticleIssue[]>(
+    () => rollupByArticle(boxes.map((b) => ({ ...b, article: displayArticle(b.article) }))),
+    [boxes, displayArticle],
+  );
 
   const flashToast = useCallback((t: { kind: "ok" | "err"; text: string }) => {
     setToast(t);
@@ -223,9 +239,14 @@ export function RawMaterialTab({
           body: JSON.stringify(body),
         });
         if (!res.ok) {
-          if (manualPrint && (await isArticleRequired(res))) {
+          if ((manualPrint || !nextScanDetail) && (await isArticleRequired(res))) {
             // No article field here to fill in — the box needs a sticker instead.
-            flashToast({ kind: "err", text: `Box ${code} isn't in any box table. Print it a sticker with Manual print below.` });
+            flashToast({
+              kind: "err",
+              text: manualPrint
+                ? `Box ${code} isn't in any box table. Print it a sticker with Manual print below.`
+                : `Box ${code} isn't in any box table. Print it a sticker with Manual print on the Raw Material tab.`,
+            });
             return;
           }
           // Only a box already recorded is a duplicate (and the message says
@@ -248,7 +269,7 @@ export function RawMaterialTab({
         inFlightRef.current = false;
       }
     })();
-  }, [jcId, article, netW, grossW, count, manualPrint, flashToast, refresh]);
+  }, [jcId, article, netW, grossW, count, manualPrint, nextScanDetail, flashToast, refresh]);
 
   const deleteBox = useCallback(async (code: string) => {
     // A 28 px ✕ next to the reprint button removed the box on the first tap.
@@ -326,7 +347,7 @@ export function RawMaterialTab({
           onStale={() => void refresh()}
           onMessage={flashToast}
         />
-      ) : (
+      ) : !nextScanDetail ? null : (
         <div className="bg-white border border-[var(--aws-border)] rounded-md p-3 space-y-2">
           <div className="text-[11px] text-[var(--text-muted)]">
             Applied to the next scan. Auto-filled for a known box — for a new/unknown box, enter at least an <span className="font-semibold text-[var(--text-primary)]">Article</span>.
@@ -448,7 +469,7 @@ export function RawMaterialTab({
                   <div className="min-w-0">
                     <div className="font-mono text-[13px] text-[var(--text-primary)] break-all">{code}</div>
                     <div className="text-[12px] text-[var(--text-muted)] break-all">
-                      {b.article ?? "—"}{b.transaction_no ? ` · ${b.transaction_no}` : ""}
+                      {displayArticle(b.article) ?? "—"}{b.transaction_no ? ` · ${b.transaction_no}` : ""}
                     </div>
                     {sentBy ? (
                       <div className="text-[12px] text-[var(--text-secondary)] break-all">{sentBy}</div>

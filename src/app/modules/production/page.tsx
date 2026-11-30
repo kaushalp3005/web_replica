@@ -34,6 +34,7 @@ const SUB_MODULES: SubModule[] = [
   { group: "Planning",   title: "Plan List",          description: "Review draft / approved / executed plans · approve drafts or cancel them with a reason.",                                                              route: "/modules/production/plan-list",   implemented: true },
   { group: "Planning",   title: "Plan Builder",       description: "Interactive plan editor with capacity and BOM constraints.",                                                                                            route: "/modules/production/plan-builder",implemented: false, hidden: true },
   { group: "Execution",  title: "Job Cards",          description: "Track job-card lifecycle across the factory floor.",                                                                                                    route: "/modules/job-card",               implemented: true },
+  { group: "Execution",  title: "Carton Labels",      description: "DMart carton stickers per article: name as printed, MRP, packets per carton, shelf life, importer and EAN.",                                        route: "/modules/production/carton-labels", implemented: true },
   { group: "Execution",  title: "Team Dashboard",     description: "Per-team view of in-progress and pending job cards.",                                                                                                   route: "/modules/production/team",        implemented: false, hidden: true },
   { group: "Execution",  title: "Floor Dashboard",    description: "Per-floor utilisation, output, and material status.",                                                                                                  route: "/modules/production/floor",       implemented: false, hidden: true },
   { group: "Execution",  title: "Store Dashboard",    description: "Warehouse-side allocation and dispatch summary.",                                                                                                      route: "/modules/production/store",       implemented: false, hidden: true },
@@ -68,6 +69,7 @@ export default function ProductionLandingPage() {
   const canSeePurchIndents = useHasPermission("production", "indents", null, "view");
   // Floor Requisitions: store issues what the floor requested from a job card.
   const canSeeFloorReqs = useHasPermission("production", "floor_requisitions", null, "view");
+  const canSeeCartonLabels = useHasPermission("production", "carton_labels", null, "view");
   // Route → required permission for the tiles covered by the SO/Planning
   // permission map. Tiles not listed here keep their role-scope gate only.
   function tileAllowed(route: string): boolean {
@@ -75,6 +77,7 @@ export default function ProductionLandingPage() {
     if (route === "/modules/production/planning" || route === "/modules/production/plan-list") return canSeePlans;
     if (route === "/modules/production/prod-indents") return canSeeProdIndents || canSeePurchIndents;
     if (route === "/modules/production/floor-requisitions") return canSeeFloorReqs;
+    if (route === "/modules/production/carton-labels") return canSeeCartonLabels;
     return true;
   }
 

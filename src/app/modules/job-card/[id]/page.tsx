@@ -53,6 +53,9 @@ import { MaterialAllocationTab } from "./_MaterialAllocationTab";
 import { rollupByArticle, matchIssues, varianceBaseline, type ArticleIssue, type VarianceBaseline } from "@/lib/scanRollup";
 import { boxingState, rollupBoxesByBatch, type BoxingBatch } from "@/lib/job-card-boxing";
 import { SfgProducedBoxes, type BatchOpt } from "./_SfgProducedBoxes";
+import { labelCustomer, type BoxLabelContext } from "./boxLabel";
+import { CartonStickerPanel } from "./_CartonStickerPanel";
+import { isPackingStage, packingDisplayName } from "@/lib/job-card-packing-name";
 // W4-MED-3/M10 — single subscription via context (see _UserContext.tsx).
 import { UserProvider } from "../_UserContext";
 
@@ -2165,7 +2168,10 @@ type SfgBatch = {
   status: string | null;
 };
 
-function SfgInventoryPicker({ sfgCode, entity, onUse }: { sfgCode: string; entity: string | null; onUse?: (qty: number) => void }) {
+// `sfgCode` is what the stock is looked up by; `displayName` is what the panel
+// calls it (a packing card names its article, lib/job-card-packing-name).
+function SfgInventoryPicker({ sfgCode, displayName, entity, onUse }: { sfgCode: string; displayName?: string | null; entity: string | null; onUse?: (qty: number) => void }) {
+  const shown = displayName || sfgCode;
   const [batches, setBatches] = useState<SfgBatch[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -2191,13 +2197,13 @@ function SfgInventoryPicker({ sfgCode, entity, onUse }: { sfgCode: string; entit
   const todayIso = new Date().toISOString().slice(0, 10);
 
   return (
-    <Panel title={`SFG inventory · ${sfgCode}`}>
+    <Panel title={`SFG inventory · ${shown}`}>
       {err ? (
         <EmptyHint>Couldn’t load WIP stock ({err}).</EmptyHint>
       ) : batches === null ? (
         <EmptyHint>Loading WIP stock…</EmptyHint>
       ) : batches.length === 0 ? (
-        <EmptyHint>No available WIP stock for {sfgCode} yet — it materialises when the upstream Create-WIP stage closes.</EmptyHint>
+        <EmptyHint>No available WIP stock for {shown} yet — it materialises when the upstream Create-WIP stage closes.</EmptyHint>
       ) : (
         <div className="space-y-1.5">
           <div className="text-[12px] text-[var(--text-secondary)]">
@@ -2292,7 +2298,12 @@ function StageChainTab({ chain, detail, onJump }: { chain: ChainStep[]; detail: 
         {chain.map((step) => {
           // Row text derived once and shared by the visible meta line and its
           // title, so the tooltip can never drift from what is on screen.
-          const metaText = `${step.stage || "—"} · ${seamText(step.input_kind, step.input_code)} → ${seamText(step.output_kind, step.output_code)} · ${step.floor || "—"}`;
+          // A packing step (makes FG from an SFG) names the article it packs, not
+          // the SFG (lib/job-card-packing-name); its SFG stays in the tooltip.
+          const packsArticle = isPackingStage(step.output_kind)
+            && (step.input_kind ?? "").toUpperCase() === "SFG" && !!step.input_code && !!detail.fg_sku_name;
+          const inputText = packsArticle ? (detail.fg_sku_name as string) : seamText(step.input_kind, step.input_code);
+          const metaText = `${step.stage || "—"} · ${inputText} → ${seamText(step.output_kind, step.output_code)} · ${step.floor || "—"}`;
           return (
             <li key={step.job_card_id}>
               <button
@@ -2326,9 +2337,11 @@ function StageChainTab({ chain, detail, onJump }: { chain: ChainStep[]; detail: 
                     >
                       {step.process_name || "—"}
                     </div>
-                    <div className="text-[12px] text-[var(--text-muted)] break-words md:truncate" title={metaText}>
+                    <div className="text-[12px] text-[var(--text-muted)] break-words md:truncate" title={packsArticle ? `${metaText} (SFG ${step.input_code})` : metaText}>
                       {step.stage || "—"} ·{" "}
-                      <SeamKind kind={step.input_kind} code={step.input_code} />
+                      {packsArticle
+                        ? <span className="font-semibold text-[var(--aws-navy)]">{inputText}</span>
+                        : <SeamKind kind={step.input_kind} code={step.input_code} />}
                       {" → "}
                       <SeamKind kind={step.output_kind} code={step.output_code} />
                       {" · "}
@@ -2493,6 +2506,9 @@ function TabPanel({
   focusBatchId: number | null;
   onFocusConsumed: () => void;
 }) {
+  // A packing card shows its article where its SFG's name would appear
+  // (lib/job-card-packing-name) — in both box-scan lists.
+  const packingName = useMemo(() => packingDisplayName(detail), [detail]);
   switch (tab) {
     case "chain":      return <StageChainTab chain={chain} detail={detail} onJump={onJumpJc} />;
     case "allocation": return (
@@ -2511,14 +2527,14 @@ function TabPanel({
       />
     );
     case "rawmaterial": return (
-      <RawMaterialTab jcId={detail.job_card_id} manualPrint rmArticles={rmArticleOptions(detail.bom_lines ?? [])} />
+      <RawMaterialTab jcId={detail.job_card_id} manualPrint rmArticles={rmArticleOptions(detail.bom_lines ?? [])} displayArticle={packingName} />
     );
     case "overview":   return <OverviewTab detail={detail} chain={chain} onReload={onReload} />;
     case "accounting": return <AccountingTab detail={detail} onReload={onReload} onJumpToBoxes={onJumpToBoxes} />;
     case "quality":    return <QualityTab detail={detail} onReload={onReload} />;
     case "signoffs":   return <SignOffsTab detail={detail} onReload={onReload} />;
     case "remarks":    return <RemarksTab detail={detail} onReload={onReload} />;
-    case "sfgboxes":   return <SfgBoxesTab detail={detail} onReload={onReload} focusBatchId={focusBatchId} onFocusConsumed={onFocusConsumed} />;
+    case "sfgboxes":   return <SfgBoxesTab detail={detail} onReload={onReload} focusBatchId={focusBatchId} onFocusConsumed={onFocusConsumed} packingName={packingName} />;
     case "amendments": return <AmendmentsTab jcId={detail.job_card_id} />;
   }
 }
@@ -2540,6 +2556,7 @@ type SfgBoxRow = {
   units?: number | null;
   status: string;
   received_into_job_card_id: number | null;
+  created_at?: string | null;   // when the box was made — its label's date
   // Optional / phase-7 genealogy additions. box_number/total_boxes/lot_number
   // were dropped from sfg_box in mig 067, so the backend no longer returns them.
   box_number?: number;
@@ -2557,7 +2574,7 @@ type SfgScanResult = {
   rejected_boxes: { box_id: string; reason: string }[];
 };
 
-function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed }: { detail: JobCardDetail; onReload: () => void; focusBatchId?: number | null; onFocusConsumed?: () => void }) {
+function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingName }: { detail: JobCardDetail; onReload: () => void; focusBatchId?: number | null; onFocusConsumed?: () => void; packingName?: (article: string | null) => string | null }) {
   const jcId = detail.job_card_id;
   const isProducer = ["SFG", "WIP"].includes((detail.output_kind ?? "").toUpperCase());
   const isConsumer = (detail.input_kind ?? "").toUpperCase() === "SFG";
@@ -2581,6 +2598,18 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed }: { deta
   const [selBatch, setSelBatch] = useState<number | null>(null); // batch picked in the Accounting selector above the scanner
   const [completing, setCompleting] = useState(false);
   const [completeMsg, setCompleteMsg] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
+
+  // What the 101.6 mm box labels say about the card: its customer (DMart for
+  // Avenue Supermarts), article, entity and SO. A merged process card feeds
+  // several packaging cards, one per DMart DC, so its labels name no DC.
+  const labelContext = useMemo<BoxLabelContext>(() => ({
+    customerName: detail.customer_name,
+    article: detail.fg_sku_name,
+    entity: detail.entity,
+    jobCardId: detail.job_card_id,
+    soNumbers: detail.section_1_product?.so_numbers ?? detail.so_numbers ?? [],
+    sharedAcrossCards: detail.process_group_id != null,
+  }), [detail]);
 
   const loadBoxes = useCallback(async () => {
     setLoading(true);
@@ -2853,17 +2882,25 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed }: { deta
         </div>
       ) : null}
 
+      {/* Packaging (FG) cards for a customer with a carton sticker format
+          (DMart): print the shipper-carton stickers. Producer cards box their
+          SFG below instead, so the panel stays off them. */}
+      {!isProducer && labelCustomer(detail.customer_name, false).kind === "dmart" ? (
+        <CartonStickerPanel jobCardId={jcId} />
+      ) : null}
+
       {/* Same box-scan feature as the Raw Material tab (store / list / ✕ delete /
-          duplicate guard / Manual print for a box with no sticker), scanning
-          boxes into this JC. */}
+          duplicate guard), scanning boxes into this JC. Manual print for a box
+          with no sticker stays on the Raw Material tab only (removed here
+          30 Nov 2026); so do the "Applied to the next scan" fields. */}
       <BoxScanPanel
         jcId={jcId}
         scanTitle="Scan Box QR"
         listHeading="Scanned boxes"
         emptyHint="Scan a box QR to add it."
         issuesHeading="Boxed (per article)"
-        manualPrint
-        rmArticles={rmArticleOptions(detail.bom_lines ?? [])}
+        nextScanDetail={false}
+        displayArticle={packingName}
       />
 
       {!isProducer && !isConsumer && (
@@ -2939,7 +2976,7 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed }: { deta
                   gap, and the banner above reads the batch rows as well as the
                   boxes, so reloading only the boxes would hide it until the
                   operator switched tabs and came back. */}
-              <SfgProducedBoxes jcId={jcId} boxes={boxes} batches={batches} changedKeys={changedKeys} onReload={() => { void loadBoxes(); void loadBatches(); }} focusBatchId={focusBatchId} onFocusConsumed={onFocusConsumed} />
+              <SfgProducedBoxes jcId={jcId} boxes={boxes} batches={batches} labelContext={labelContext} changedKeys={changedKeys} onReload={() => { void loadBoxes(); void loadBatches(); }} focusBatchId={focusBatchId} onFocusConsumed={onFocusConsumed} />
             </>
           )}
         </Panel>
@@ -3586,6 +3623,9 @@ function SignOffsTab({ detail, onReload }: { detail: JobCardDetail; onReload: ()
 // ═════════════════════════════════════════════════════════════════════════════
 
 function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDetail; onReload: () => void; onJumpToBoxes: (batchId: number) => void }) {
+  // A packing card names its article where its SFG's name would show
+  // (lib/job-card-packing-name). Display only: lookups keep the SFG code.
+  const packingName = useMemo(() => packingDisplayName(detail), [detail]);
   // Producer stages (SFG/WIP) are the ones whose batches have printable boxes,
   // so the per-batch "Print QR" jump only shows there.
   const isProducerStage = ["SFG", "WIP"].includes((detail.output_kind ?? "").toUpperCase());
@@ -6290,6 +6330,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
             <div className="mb-4">
               <SfgInventoryPicker
                 sfgCode={sfgCode}
+                displayName={packingName(sfgCode)}
                 entity={detail.entity}
                 onUse={sfgKey ? (qty) => { markSectionDirty("consumption"); setConsumption((c) => ({ ...c, [sfgKey]: String(qty) })); } : undefined}
               />
@@ -6316,8 +6357,8 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
                 </span>
               )}
               {detail.input_code ? (
-                <span className="text-[11px] text-[var(--text-success)] font-medium ml-2">
-                  {detail.input_code}
+                <span className="text-[11px] text-[var(--text-success)] font-medium ml-2" title={`SFG ${detail.input_code}`}>
+                  {packingName(detail.input_code)}
                 </span>
               ) : null}
             </div>
@@ -6343,7 +6384,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
         ) : visibleArticles.length === 0 ? (
           <EmptyHint>
             {hasCarriedIn
-              ? `This stage runs on the ${detail.input_code || "SFG"} carried in above — no raw material is consumed here by default. Add one below if this stage does consume it.`
+              ? `This stage runs on the ${packingName(detail.input_code) || "SFG"} carried in above — no raw material is consumed here by default. Add one below if this stage does consume it.`
               : "No material from this BOM is consumed at this stage."}
           </EmptyHint>
         ) : (

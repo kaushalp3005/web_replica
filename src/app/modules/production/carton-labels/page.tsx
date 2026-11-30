@@ -1,0 +1,398 @@
+"use client";
+
+// Production → Carton Labels — the carton label master (migration 143).
+//
+// One row per customer + article: what the shipper-carton sticker printed from
+// a packaging (FG) job card needs that the ERP does not otherwise hold — the
+// name as printed, pack size, packets per carton, MRP, shelf life in months,
+// and for imported dried fruit the importer block, its FSSAI licence, origin
+// and EAN-13. Only DMart (Avenue Supermarts) has a sticker format so far.
+//
+// "Still to set up" lists articles on DMart job cards / SO lines from the last
+// 180 days with no active row: a packaging card for one of them cannot print
+// its stickers until it is added here. Rows are retired (Active off), never
+// deleted.
+//
+// Layout: bordered table from md up, stacked cards below it.
+
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { BackLink } from "@/components/BackLink";
+import { BrandMark } from "@/components/BrandMark";
+import {
+  createCartonLabel, LABEL_FORMAT_NAME, listCartonLabels, updateCartonLabel,
+  type CartonLabel, type CartonLabelInput, type CartonLabelList, type LabelFormat,
+} from "@/lib/carton-labels";
+import { useHasPermission, useMe, useRequireAuth, useRequireModuleAccess, useUserInitial } from "@/lib/user";
+
+const CARD =
+  "bg-white border border-[var(--aws-border)] rounded-md shadow-[0_1px_1px_rgba(0,28,36,0.18)] p-3 sm:p-4 mb-4";
+const TABLE = "w-full text-[12px] border-collapse";
+const TH =
+  "border border-[var(--aws-border)] bg-[#fafafa] px-2.5 py-2 text-left text-[10px] font-bold uppercase " +
+  "tracking-wide text-[var(--text-secondary)] whitespace-nowrap";
+const TD = "border border-[var(--aws-border)] px-2.5 py-2 align-top";
+const HINT = "text-[12px] text-[var(--text-muted)] italic";
+const INPUT =
+  "w-full h-8 max-sm:h-10 px-2 text-[13px] rounded-[2px] bg-white border border-[var(--aws-border-strong)] outline-none " +
+  "focus:border-[#9a393e] focus:shadow-[0_0_0_1px_#9a393e]";
+const FIELD = "flex flex-col gap-1 text-[11px] font-semibold text-[var(--text-secondary)]";
+const BTN_PRIMARY =
+  "h-8 max-sm:h-10 px-4 rounded-[2px] text-[13px] font-semibold border bg-[var(--aws-orange)] " +
+  "border-[var(--aws-orange-active)] hover:bg-[var(--aws-orange-hover)] text-white disabled:opacity-50 disabled:cursor-not-allowed";
+const BTN =
+  "h-8 max-sm:h-10 px-3 rounded-[2px] text-[13px] border border-[var(--aws-border-strong)] bg-white " +
+  "hover:border-[var(--aws-navy)] disabled:opacity-50 disabled:cursor-not-allowed";
+
+function Chrome({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const initial = useUserInitial();
+  return (
+    <div className="min-h-screen flex flex-col bg-[var(--background)]">
+      <header className="bg-[var(--aws-navy)] h-[45px] flex items-center px-4 sm:px-6 gap-4">
+        <BrandMark />
+        <span className="text-[#d5dbdb] text-[13px] hidden sm:inline">Console</span>
+        <nav className="text-[12px] text-[#d5dbdb] hidden md:flex items-center gap-2 ml-2">
+          <button onClick={() => router.push("/modules")} className="hover:underline">Modules</button>
+          <span>/</span>
+          <button onClick={() => router.push("/modules/production")} className="hover:underline">Production</button>
+          <span>/</span>
+          <span className="text-white">Carton Labels</span>
+        </nav>
+        <div className="flex-1" />
+        <button
+          onClick={() => router.push("/modules/profile")}
+          aria-label="Open profile"
+          title="Profile"
+          className="w-8 h-8 rounded-full bg-[var(--aws-orange)] text-white text-[13px] font-bold flex items-center justify-center hover:bg-[var(--aws-orange-hover)]"
+        >
+          {initial}
+        </button>
+      </header>
+      <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 py-6">
+        <div className="mb-3">
+          <BackLink parentHref="/modules/production" label="production" />
+        </div>
+        {children}
+      </main>
+    </div>
+  );
+}
+
+// ── Form state: every field as text, converted on save ───────────────────────
+type Draft = {
+  fg_sku_name: string; label_format: LabelFormat; name_on_label: string; pack_size_g: string;
+  packets_per_carton: string; mrp: string; shelf_life_months: string; importer_name: string;
+  importer_address: string; importer_fssai: string; country_of_origin: string; ean_code: string; is_active: boolean;
+};
+
+const EMPTY: Draft = {
+  fg_sku_name: "", label_format: "dmart_brand", name_on_label: "", pack_size_g: "", packets_per_carton: "50",
+  mrp: "", shelf_life_months: "9", importer_name: "", importer_address: "", importer_fssai: "",
+  country_of_origin: "", ean_code: "", is_active: true,
+};
+
+function draftOf(r: CartonLabel): Draft {
+  const s = (v: string | number | null) => (v == null ? "" : String(v));
+  return {
+    fg_sku_name: r.fg_sku_name, label_format: r.label_format, name_on_label: r.name_on_label,
+    pack_size_g: s(r.pack_size_g), packets_per_carton: s(r.packets_per_carton), mrp: s(r.mrp),
+    shelf_life_months: s(r.shelf_life_months), importer_name: s(r.importer_name),
+    importer_address: s(r.importer_address), importer_fssai: s(r.importer_fssai),
+    country_of_origin: s(r.country_of_origin), ean_code: s(r.ean_code), is_active: r.is_active,
+  };
+}
+
+/** A guess at the printed name and pack size from an ERP article name. */
+function draftForArticle(article: string): Draft {
+  const g = /(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams?)\b/i.exec(article);
+  const name = article.replace(/\s*\(\d{6,}\)\s*$/, "").replace(/\s*(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams?)\b\s*$/i, "").trim();
+  return {
+    ...EMPTY,
+    fg_sku_name: article,
+    name_on_label: g ? `${name.toUpperCase()} - ${g[1]} g` : article.toUpperCase(),
+    pack_size_g: g ? g[1] : "",
+  };
+}
+
+function toInput(d: Draft): { body?: CartonLabelInput; error?: string } {
+  const num = (v: string) => (v.trim() === "" ? null : Number(v));
+  const pack = num(d.pack_size_g), packets = num(d.packets_per_carton), months = num(d.shelf_life_months), mrp = num(d.mrp);
+  if (!d.fg_sku_name.trim()) return { error: "Type the article exactly as the job card shows it." };
+  if (!d.name_on_label.trim()) return { error: "Type the name as it prints on the sticker." };
+  if (pack == null || !(pack > 0)) return { error: "Pack size (g) must be more than 0." };
+  if (packets == null || !Number.isInteger(packets) || packets < 1) return { error: "Packets per carton must be a whole number." };
+  if (months == null || !Number.isInteger(months) || months < 1 || months > 60) return { error: "Shelf life must be 1 to 60 months." };
+  if (mrp != null && !(mrp > 0)) return { error: "MRP must be more than 0." };
+  if (d.label_format === "dmart_brand" && mrp == null) return { error: "A DMart-brand sticker prints the MRP — enter it." };
+  const t = (v: string) => (v.trim() === "" ? null : v.trim());
+  const imported = d.label_format === "imported";
+  return {
+    body: {
+      fg_sku_name: d.fg_sku_name.trim(), label_format: d.label_format, name_on_label: d.name_on_label.trim(),
+      pack_size_g: pack, packets_per_carton: packets, mrp, shelf_life_months: months,
+      importer_name: imported ? t(d.importer_name) : null,
+      importer_address: imported ? t(d.importer_address) : null,
+      importer_fssai: imported ? t(d.importer_fssai) : null,
+      country_of_origin: imported ? t(d.country_of_origin) : null,
+      ean_code: imported ? t(d.ean_code.replace(/\s+/g, "")) : null,
+      is_active: d.is_active,
+    },
+  };
+}
+
+function LabelForm({ editing, initial, canSave, onSaved, onCancel }: {
+  editing: CartonLabel | null; initial: Draft; canSave: boolean;
+  onSaved: (r: CartonLabel) => void; onCancel: () => void;
+}) {
+  const [d, setD] = useState<Draft>(initial);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
+  const imported = d.label_format === "imported";
+
+  async function save() {
+    setErr(null);
+    const { body, error } = toInput(d);
+    if (!body) { setErr(error ?? "Check the form."); return; }
+    setSaving(true);
+    try {
+      onSaved(editing ? await updateCartonLabel(editing.label_id, body) : await createCartonLabel(body));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not save.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className={CARD}>
+      <h2 className="text-[15px] font-bold mb-3">{editing ? `Edit — ${editing.fg_sku_name}` : "Add an article"}</h2>
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        <label className={FIELD}>Article (exactly as on the job card)
+          <input className={INPUT} value={d.fg_sku_name} onChange={(e) => set("fg_sku_name", e.target.value)} />
+        </label>
+        <label className={FIELD}>Sticker layout
+          <select className={INPUT} value={d.label_format} onChange={(e) => set("label_format", e.target.value as LabelFormat)}>
+            {(Object.keys(LABEL_FORMAT_NAME) as LabelFormat[]).map((f) => <option key={f} value={f}>{LABEL_FORMAT_NAME[f]}</option>)}
+          </select>
+        </label>
+        <label className={FIELD}>Name as printed
+          <input className={INPUT} value={d.name_on_label} onChange={(e) => set("name_on_label", e.target.value)} />
+        </label>
+        <label className={FIELD}>Pack size (g)
+          <input className={INPUT} inputMode="decimal" value={d.pack_size_g} onChange={(e) => set("pack_size_g", e.target.value)} />
+        </label>
+        <label className={FIELD}>Packets per carton
+          <input className={INPUT} inputMode="numeric" value={d.packets_per_carton} onChange={(e) => set("packets_per_carton", e.target.value)} />
+        </label>
+        <label className={FIELD}>Shelf life (months) — use-by = packing date + this − 1 day
+          <input className={INPUT} inputMode="numeric" value={d.shelf_life_months} onChange={(e) => set("shelf_life_months", e.target.value)} />
+        </label>
+        <label className={FIELD}>MRP per packet (₹){imported ? " — not printed on this layout" : ""}
+          <input className={INPUT} inputMode="decimal" value={d.mrp} onChange={(e) => set("mrp", e.target.value)} />
+        </label>
+        {imported ? (
+          <>
+            <label className={FIELD}>Imported by (as printed)
+              <input className={INPUT} value={d.importer_name} onChange={(e) => set("importer_name", e.target.value)} />
+            </label>
+            <label className={FIELD}>Importer FSSAI licence no.
+              <input className={INPUT} inputMode="numeric" value={d.importer_fssai} onChange={(e) => set("importer_fssai", e.target.value)} />
+            </label>
+            <label className={`${FIELD} md:col-span-2`}>Importer address (two lines)
+              <textarea className={`${INPUT} h-16 max-sm:h-20 py-1`} value={d.importer_address} onChange={(e) => set("importer_address", e.target.value)} />
+            </label>
+            <label className={FIELD}>Country of origin (blank = not printed)
+              <input className={INPUT} value={d.country_of_origin} onChange={(e) => set("country_of_origin", e.target.value)} />
+            </label>
+            <label className={FIELD}>EAN-13
+              <input className={INPUT} inputMode="numeric" value={d.ean_code} onChange={(e) => set("ean_code", e.target.value)} />
+            </label>
+          </>
+        ) : null}
+        {editing ? (
+          <label className="flex items-center gap-2 text-[13px] self-end h-8">
+            <input type="checkbox" checked={d.is_active} onChange={(e) => set("is_active", e.target.checked)} />
+            Active (untick to retire this row)
+          </label>
+        ) : null}
+      </div>
+      {err ? <p className="mt-3 text-[12px] text-[var(--aws-error)]">{err}</p> : null}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={BTN_PRIMARY} disabled={!canSave || saving} onClick={() => void save()}>
+          {saving ? "Saving…" : "Save"}
+        </button>
+        <button type="button" className={BTN} disabled={saving} onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+const fmtWhen = (iso: string) => {
+  const t = new Date(iso);
+  return Number.isNaN(t.getTime()) ? "" : t.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+};
+
+export default function CartonLabelsPage() {
+  const router = useRouter();
+  useRequireAuth(router.replace);
+  useRequireModuleAccess("production/carton-labels", router.replace);
+  const me = useMe();
+  const canView = useHasPermission("production", "carton_labels", null, "view");
+  const canCreate = useHasPermission("production", "carton_labels", null, "create");
+  const canUpdate = useHasPermission("production", "carton_labels", null, "update");
+
+  const [data, setData] = useState<CartonLabelList | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [showInactive, setShowInactive] = useState(false);
+  const [form, setForm] = useState<{ editing: CartonLabel | null; initial: Draft; key: number } | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await listCartonLabels(showInactive));
+      setErr(null);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not load the carton label master.");
+    }
+  }, [showInactive]);
+
+  useEffect(() => {
+    if (!canView) return;
+    queueMicrotask(() => { void load(); });
+  }, [canView, load]);
+
+  const openForm = (editing: CartonLabel | null, initial: Draft) => {
+    setSaved(null);
+    // A fresh key remounts the form, so switching rows resets its fields.
+    setForm((f) => ({ editing, initial, key: (f?.key ?? 0) + 1 }));
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  if (!me) return <Chrome><div className={CARD}><p className={HINT}>Loading…</p></div></Chrome>;
+  if (!canView) {
+    return (
+      <Chrome>
+        <div className={CARD}>
+          <p className={HINT}>You don&apos;t have access to the carton label master. Ask an admin for the Carton Labels view permission.</p>
+        </div>
+      </Chrome>
+    );
+  }
+
+  const labels = data?.labels ?? [];
+  return (
+    <Chrome>
+      <div className="mb-4">
+        <h1 className="text-[22px] leading-[28px] font-semibold text-[var(--text-primary)]">Carton Labels</h1>
+        <p className="text-[13px] text-[var(--text-secondary)] mt-1">
+          What each {data?.customer_label ?? "DMart"} article&apos;s shipper-carton sticker prints: name, MRP, packets per
+          carton, shelf life, and for imported fruit the importer and EAN. Packaging job cards print from this.
+        </p>
+      </div>
+
+      {form ? (
+        <LabelForm
+          key={form.key}
+          editing={form.editing}
+          initial={form.initial}
+          canSave={form.editing ? canUpdate : canCreate}
+          onCancel={() => setForm(null)}
+          onSaved={(r) => { setForm(null); setSaved(`Saved ${r.fg_sku_name}.`); void load(); }}
+        />
+      ) : null}
+      {saved ? <p className="mb-3 text-[12px] text-[var(--text-success)]">{saved}</p> : null}
+
+      {(data?.missing_articles.length ?? 0) > 0 ? (
+        <div className={CARD}>
+          <h2 className="text-[14px] font-bold mb-1">Still to set up</h2>
+          <p className="text-[12px] text-[var(--text-secondary)] mb-2">
+            On {data?.customer_label} job cards or orders in the last 180 days, with no sticker yet. Their packaging cards
+            cannot print carton stickers until they are added. Bulk lines need none.
+          </p>
+          <ul className="flex flex-wrap gap-2">
+            {data!.missing_articles.map((a) => (
+              <li key={a}>
+                <button type="button" className={`${BTN} h-auto max-sm:h-auto py-1 text-left`} disabled={!canCreate}
+                  title={canCreate ? "Add this article" : "You need the Carton Labels create permission"}
+                  onClick={() => openForm(null, draftForArticle(a))}>
+                  + {a}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      <div className={CARD}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 className="text-[14px] font-bold">{labels.length} article{labels.length === 1 ? "" : "s"}</h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-[12px]">
+              <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+              Show retired
+            </label>
+            {canCreate ? <button type="button" className={BTN_PRIMARY} onClick={() => openForm(null, EMPTY)}>Add article</button> : null}
+          </div>
+        </div>
+        {err ? (
+          <p className="text-[12px] text-[var(--aws-error)]">{err} <button type="button" className="underline" onClick={() => void load()}>Retry</button></p>
+        ) : !data ? (
+          <p className={HINT}>Loading…</p>
+        ) : labels.length === 0 ? (
+          <p className={HINT}>No articles yet.</p>
+        ) : (
+          <>
+            <div className="hidden md:block overflow-x-auto">
+              <table className={TABLE}>
+                <thead>
+                  <tr>
+                    <th className={TH}>Article</th><th className={TH}>Printed as</th><th className={TH}>Layout</th>
+                    <th className={`${TH} text-right`}>Pack</th><th className={`${TH} text-right`}>Packets</th>
+                    <th className={`${TH} text-right`}>MRP</th><th className={`${TH} text-right`}>Shelf life</th>
+                    <th className={TH}>EAN</th><th className={TH}>Updated</th><th className={TH}></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {labels.map((r) => (
+                    <tr key={r.label_id} className={r.is_active ? "" : "opacity-60"}>
+                      <td className={TD}>{r.fg_sku_name}{r.is_active ? "" : " (retired)"}</td>
+                      <td className={TD}>{r.name_on_label}</td>
+                      <td className={TD}>{r.label_format === "dmart_brand" ? "DMart brand" : "Imported"}</td>
+                      <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{r.pack_size_g} g</td>
+                      <td className={`${TD} text-right tabular-nums`}>{r.packets_per_carton}</td>
+                      <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{r.mrp != null ? `₹ ${r.mrp.toFixed(2)}` : "—"}</td>
+                      <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{r.shelf_life_months} mo</td>
+                      <td className={`${TD} font-mono`}>{r.ean_code ?? "—"}</td>
+                      <td className={`${TD} text-[11px] text-[var(--text-muted)]`}>{r.updated_by ?? ""}<br />{fmtWhen(r.updated_at)}</td>
+                      <td className={TD}>
+                        {canUpdate ? <button type="button" className="underline text-[12px]" onClick={() => openForm(r, draftOf(r))}>Edit</button> : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <ul className="md:hidden flex flex-col gap-2">
+              {labels.map((r) => (
+                <li key={r.label_id} className={`border border-[var(--aws-border)] rounded-[2px] p-3 text-[13px] ${r.is_active ? "" : "opacity-60"}`}>
+                  <div className="font-semibold break-words">{r.fg_sku_name}{r.is_active ? "" : " (retired)"}</div>
+                  <div className="text-[12px] text-[var(--text-secondary)] break-words">{r.name_on_label}</div>
+                  <div className="mt-1 text-[12px] flex flex-wrap gap-x-3 gap-y-0.5">
+                    <span>{r.label_format === "dmart_brand" ? "DMart brand" : "Imported"}</span>
+                    <span>{r.pack_size_g} g × {r.packets_per_carton}</span>
+                    {r.mrp != null ? <span>MRP ₹ {r.mrp.toFixed(2)}</span> : null}
+                    <span>{r.shelf_life_months} months</span>
+                    {r.ean_code ? <span className="font-mono">EAN {r.ean_code}</span> : null}
+                  </div>
+                  {canUpdate ? <button type="button" className={`${BTN} mt-2`} onClick={() => openForm(r, draftOf(r))}>Edit</button> : null}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </Chrome>
+  );
+}

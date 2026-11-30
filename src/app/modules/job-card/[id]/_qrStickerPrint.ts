@@ -1,18 +1,17 @@
 "use client";
 
-// Job card box stickers — a 25.4mm x 25.4mm (1in x 1in) SQUARE sticker carrying
-// the box's QR code and nothing else: no text, no border. Every sticker printed
-// from a job card comes through here:
-//   • Manual print / 🖨 reprint (RM boxes, _RmManualPrint): QR {"tx": job card no,
-//     "bi": box id} — the same value Material-In's sticker encodes;
-//   • Boxes by batch (SFG/WIP boxes, _SfgProducedBoxes): QR of the bare box_id,
-//     the value the SFG scan-in reads.
-// The caller passes the exact QR values; this only lays them out and prints.
+// Job card RM box stickers — a 25.4mm x 25.4mm (1in x 1in) SQUARE sticker
+// carrying the box's QR code and nothing else: no text, no border. The Raw
+// Material tab's manual print / 🖨 reprint (_RmManualPrint) comes through here:
+// QR {"tx": job card no, "bi": box id} — the same value Material-In's sticker
+// encodes. The caller passes the exact QR values; this only lays them out and prints.
+// (The Boxes printing tab's SFG/WIP boxes print a 101.6 mm label: _boxLabelPrint.)
 //
 // Same print machinery as the Material-In label print: assemble an HTML string
-// off the live React tree, write once into a hidden <iframe>, print via cw.print().
-// `@page size` + break-after:page lay out one physical sticker per page. The
-// printer's label stock must be set to 25.4 x 25.4 mm, printed at 100% scale.
+// off the live React tree, write once into a hidden <iframe>, print via cw.print()
+// (printHtml, shared with _boxLabelPrint). `@page size` + break-after:page lay
+// out one physical sticker per page. The printer's label stock must be set to
+// 25.4 x 25.4 mm, printed at 100% scale.
 
 import QRCode, { type QRCodeToStringOptions } from "qrcode";
 
@@ -22,7 +21,7 @@ const QR_MM = 23.4;      // ~1mm of blank label round the QR's own 2-module quie
 // Vector SVG, error-correction M, quiet zone 2 — as Material-In's sticker.
 const QR_OPTS: QRCodeToStringOptions = { type: "svg", errorCorrectionLevel: "M", margin: 2, width: 220 };
 
-const yieldToMain = (): Promise<void> =>
+export const yieldToMain = (): Promise<void> =>
   new Promise((resolve) => {
     const sched = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
     if (sched?.yield) sched.yield().then(resolve);
@@ -60,8 +59,13 @@ export async function printQrStickers(values: string[]): Promise<void> {
     if ((i + 1) % CHUNK === 0) await yieldToMain(); // keep the app interactive at scale
   }
 
-  const html = buildDocument(parts.join(""));
+  await printHtml(buildDocument(parts.join("")));
+}
 
+// Writes a finished print document into a hidden iframe and opens the print
+// preview. Resolves once print() has been invoked; the iframe self-removes after
+// the print dialog closes (afterprint) or a safety timeout.
+export async function printHtml(html: string): Promise<void> {
   const iframe = document.createElement("iframe");
   iframe.setAttribute("aria-hidden", "true");
   Object.assign(iframe.style, {
