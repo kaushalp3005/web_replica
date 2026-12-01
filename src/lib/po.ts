@@ -10,6 +10,7 @@ export interface PoListItem {
   transaction_no: string;
   entity: string;
   status?: string | null; // pending | partially received | fully received | extra received
+  last_received_at?: string | null; // when the PO's last box was entered; null while none is
   po_number?: string | null;
   po_date?: string | null;
   voucher_type?: string | null;

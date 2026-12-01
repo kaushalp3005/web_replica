@@ -34,6 +34,7 @@ import {
 } from "@/lib/qc";
 import { SendIntimationModal } from "./_SendIntimationModal";
 import { ALL_SITES, initialChoice, seesEverySite, siteChoices, siteSectionLabel, sitesFor } from "./_siteSection";
+import { lastBoxLabel, sectionSort } from "./_receiving";
 
 // ── QC status helpers ─────────────────────────────────────────────────────────
 
@@ -45,10 +46,12 @@ const SHOW_QC_STATUS = false;
 
 // ── Section grouping (Site / Pending / Completed) ──────────────────────────────
 // The listing is split into three sections for the receiving desk:
-//   • Site PO      — no box received yet, consignee address is for the user's
+//   • Site PO      — not wholly received yet (nothing, or part: tagged
+//                    "Partially received"), consignee address is for the user's
 //                    plant (W202 / A185 / A68 …, read off the address; _siteSection)
-//   • Pending PO   — no box received yet, addressed elsewhere or not at all
-//   • Completed PO — a box has been received, whatever the site
+//   • Pending PO   — not wholly received yet, addressed elsewhere or not at all
+//   • Completed PO — the whole order received (fully / extra received), whatever
+//                    the site; the latest received first (_receiving)
 // The partition is mutually exclusive and decided SERVER-SIDE via the `section`
 // + `site` list params; each section is fetched + paginated independently
 // (page_size 20), so counts and pages are accurate over the whole dataset.
@@ -216,7 +219,14 @@ export function MaterialInList(props: MaterialInListProps): React.JSX.Element {
       delete base.page_size;
       try {
         const resp = await listPos(
-          { ...base, section: key, site: siteRef.current, page, page_size: SECTION_PAGE_SIZE },
+          {
+            ...base,
+            sort: sectionSort(key, base.sort),
+            section: key,
+            site: siteRef.current,
+            page,
+            page_size: SECTION_PAGE_SIZE,
+          },
           signal,
         );
         if (signal?.aborted) return;
@@ -1124,6 +1134,13 @@ function ReceivingStatusBadge({ status, pendingLabel }: { status?: string | null
   return null;
 }
 
+// When the PO's last box came in ("Last box 25 Nov"); Completed is in this order.
+function LastBox({ at }: { at?: string | null }) {
+  const label = lastBoxLabel(at);
+  if (!label) return null;
+  return <span className="text-[11px] text-[var(--text-secondary)] whitespace-nowrap">{label}</span>;
+}
+
 function QcTxnBadge({ summary }: { summary?: ArrivalSummaryItem }) {
   const status: QcTxnStatus = summary ? summary.status : "pending_arrival";
   if (status === "pending_arrival") {
@@ -1503,6 +1520,7 @@ function MaterialInTableRow({
           <div className="flex flex-col items-start gap-1">
             {SHOW_QC_STATUS ? <QcTxnBadge summary={qcSummaryItem} /> : null}
             <ReceivingStatusBadge status={row.status} />
+            <LastBox at={row.last_received_at} />
           </div>
         </td>
         <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
@@ -1573,9 +1591,10 @@ function MaterialInMobileCard({
             <ArticlesSummary linesState={linesState} />
           </div>
           {/* Row 5: QC status (while shown) + receiving status badges */}
-          <div className="mt-1 flex flex-wrap gap-1">
+          <div className="mt-1 flex flex-wrap items-center gap-1">
             {SHOW_QC_STATUS ? <QcTxnBadge summary={qcSummaryItem} /> : null}
             <ReceivingStatusBadge status={row.status} />
+            <LastBox at={row.last_received_at} />
           </div>
         </div>
         {/* Actions */}
@@ -1672,9 +1691,9 @@ function MaterialInDetailPanel({
 
 // ── Received vs PO quantity breakdown ─────────────────────────────────────────
 // Per line: received (net weight / count from weighed boxes) vs the ordered PO
-// quantity, with a Matched/Short badge. A PO lands in "Completed" as soon as any
-// box is received; the status pill shows Partially / Extra received (extra =
-// received net weight > ordered PO weight).
+// quantity, with a Matched/Short badge. A PO lands in "Completed" once every line
+// is matched (Fully / Extra received; extra = more net weight than the ordered PO
+// weight); until then it shows Partially received in its Site / Pending section.
 
 function ReceiptBreakdown({ receiptState }: { receiptState?: ReceiptState }) {
   const summary = receiptState?.summary;
