@@ -13,6 +13,14 @@
 //                50 packets = ₹ 4000.00"), "Net Weight : 100 g x 50 packets =
 //                5 kg", Candor's packed-by block with DMart's phone and e-mail,
 //                NON RETAIL CONTAINER. Regular weight, Swiss 721 / Arial.
+//   delmonte     Del Monte Foods' cartons, packed by Candor: the label of
+//                Candor_Medjoul_Large_500g_Label_4x4.svg (1 Dec 2026) at its
+//                own positions — Candor logo, title, veg mark, "Marketed by" /
+//                "Packed at" / "Imported by" blocks each with an FSSAI mark and
+//                licence, origin, storage, net quantity, batch / dates, NON
+//                RETAIL CONTAINER, EAN-13, QR, stacking and handling marks.
+//                Every text on it comes from the article's master row, so each
+//                Del Monte article prints its own.
 //   imported     Imported dried fruit packed and marketed by Candor: same
 //                positions as the BarTender original (101.5 x 102.6 mm) —
 //                importer block with its FSSAI licence, origin, net quantity,
@@ -34,7 +42,7 @@
 
 export const STICKER_MM = 101.6;
 
-export type LabelFormat = "dmart_brand" | "imported";
+export type LabelFormat = "dmart_brand" | "imported" | "delmonte";
 
 /** The master row fields the sticker uses (lib/carton-labels CartonLabel). */
 export type CartonLabelData = {
@@ -49,7 +57,19 @@ export type CartonLabelData = {
   importer_fssai: string | null;
   country_of_origin: string | null;
   ean_code: string | null;
+  // Del Monte layout (migration 144); absent on rows from before it.
+  marketer_name?: string | null;
+  marketer_address?: string | null;
+  marketer_fssai?: string | null;
+  packer_name?: string | null;
+  packer_address?: string | null;
+  packer_fssai?: string | null;
+  storage_text?: string | null;
 };
+
+/** A "Marketed by" / "Packed at" / "Imported by" block: name, address lines
+ *  (two fit), FSSAI licence. */
+export type LabelBlock = { name: string; address: string[]; fssai: string | null };
 
 /** Typed at print. packingYmd is the <input type="date"> value, YYYY-MM-DD.
  *  boxId is the carton's box (sfg_box 'fg') — its QR; absent only while the
@@ -74,6 +94,12 @@ export type CartonSticker = {
   importerFssai: string | null;
   countryOfOrigin: string | null;
   ean: string | null;
+  /** The name as printed, one entry per line (Del Monte's title is two). */
+  titleLines: string[];
+  marketer: LabelBlock | null;
+  packer: LabelBlock | null;
+  importer: LabelBlock | null;
+  storageLines: string[];
 };
 
 /** Width of `text` in mm at font size `sizeMm`, bold or regular, in `family`
@@ -81,7 +107,14 @@ export type CartonSticker = {
 export type Measure = (text: string, sizeMm: number, bold: boolean, family?: string) => number;
 
 /** Static artwork for the imported layout (cartonLabelArt.ts). */
-export type StickerArt = { fssaiLogo: string; handlingIcons: string; stackingHeight: string };
+export type StickerArt = {
+  fssaiLogo: string; handlingIcons: string; stackingHeight: string;
+  /** cartonLabelArtDelmonte.ts — only the Del Monte layout needs it. */
+  delmonte?: DelmonteArt;
+};
+export type DelmonteArt = {
+  border: string; candorLogo: string; vegMark: string; fssaiDefs: string; stacking: string; handlingIcons: string;
+};
 
 // ── Fonts ────────────────────────────────────────────────────────────────────
 /** The imported-fruit BarTender files print in Arial. */
@@ -160,13 +193,14 @@ export function trimNum(v: number): string {
   return String(Number(v.toFixed(3)));
 }
 
-/** "Net Weight :100 g x 50 packets = 5 kg" (DMart) / "NET QUANTITY : 24Nos. * 100g = 2.4kg". */
+/** "Net Weight : 100 g x 50 packets = 5 kg" (DMart) / "NET QUANTITY : 24Nos. *
+ *  100g = 2.4kg" (imported) / "NET QUANTITY : 16 Nos. × 500 g = 8 kg" (Del Monte). */
 export function netLine(format: LabelFormat, packG: number, packets: number): string {
   // Whole grams first: 12.5 g x 3 is 37.5 g, and 0.0375 as a float rounds down.
   const kg = trimNum(Math.round(packG * packets) / 1000);
-  return format === "dmart_brand"
-    ? `Net Weight : ${trimNum(packG)} g x ${packets} packets = ${kg} kg`
-    : `NET QUANTITY : ${packets}Nos. * ${trimNum(packG)}g = ${kg}kg`;
+  if (format === "dmart_brand") return `Net Weight : ${trimNum(packG)} g x ${packets} packets = ${kg} kg`;
+  if (format === "delmonte") return `NET QUANTITY : ${packets} Nos. × ${trimNum(packG)} g = ${kg} kg`;
+  return `NET QUANTITY : ${packets}Nos. * ${trimNum(packG)}g = ${kg}kg`;
 }
 
 /** Two-decimal rupees with no grouping, as printed: 7500.00, 10250.00. */
@@ -204,8 +238,13 @@ function isGuard(i: number): boolean {
   return i < 3 || (i >= 45 && i < 50) || i >= 92;
 }
 
+/** Where the digits go when a layout fixes them: their baseline, and the
+ *  leading digit's x with its anchor (Del Monte's ends 0.7 mm left of the bars). */
+export type EanDigitPlacement = { baseline?: number; leadX?: number; leadAnchor?: "middle" | "end" };
+
 /** SVG elements for the barcode + its digits, origin top-left of the bars. */
-export function ean13Svg(code: string, x: number, y: number, moduleMm: number, barMm: number, guardMm: number, digitMm: number): string {
+export function ean13Svg(code: string, x: number, y: number, moduleMm: number, barMm: number, guardMm: number, digitMm: number,
+  place: EanDigitPlacement = {}): string {
   const mods = ean13Modules(code);
   const parts: string[] = [];
   let i = 0;
@@ -217,13 +256,13 @@ export function ean13Svg(code: string, x: number, y: number, moduleMm: number, b
     parts.push(`<rect x="${(x + i * moduleMm).toFixed(3)}" y="${y.toFixed(3)}" width="${((j - i) * moduleMm).toFixed(3)}" height="${h.toFixed(3)}"/>`);
     i = j;
   }
-  const base = y + barMm + digitMm * 0.9;
-  const digit = (ch: string, cx: number) =>
-    `<text x="${cx.toFixed(3)}" y="${base.toFixed(3)}" font-size="${digitMm}" text-anchor="middle">${ch}</text>`;
+  const base = place.baseline ?? y + barMm + digitMm * 0.9;
+  const digit = (ch: string, cx: number, anchor: "middle" | "end" = "middle") =>
+    `<text x="${cx.toFixed(3)}" y="${base.toFixed(3)}" font-size="${digitMm}" font-weight="normal" text-anchor="${anchor}">${ch}</text>`;
   const out = [`<g fill="#000">${parts.join("")}</g>`];
   // The leading digit stands in the quiet zone, 4.6 mm left of the first bar
   // on the BarTender original.
-  out.push(digit(code[0], x - 7.35 * moduleMm));
+  out.push(digit(code[0], place.leadX ?? x - 7.35 * moduleMm, place.leadAnchor ?? "middle"));
   for (let k = 0; k < 6; k++) out.push(digit(code[k + 1], x + (3 + k * 7 + 3.5) * moduleMm));
   for (let k = 0; k < 6; k++) out.push(digit(code[k + 7], x + (50 + k * 7 + 3.5) * moduleMm));
   return out.join("");
@@ -253,6 +292,11 @@ export function cartonSticker(row: CartonLabelData, input: CartonPrintInput): Ca
   } else if (!ean13Valid(row.ean_code)) {
     throw new Error("This article's EAN in the carton label master is not a valid EAN-13.");
   }
+  const marketer = block(row.marketer_name, row.marketer_address, row.marketer_fssai);
+  const packer = block(row.packer_name, row.packer_address, row.packer_fssai);
+  if (row.label_format === "delmonte" && (!marketer || !packer)) {
+    throw new Error("This article's \"Marketed by\" or \"Packed at\" block is empty in the carton label master.");
+  }
   const address = (row.importer_address ?? "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   return {
     format: row.label_format,
@@ -272,7 +316,25 @@ export function cartonSticker(row: CartonLabelData, input: CartonPrintInput): Ca
     importerFssai: row.importer_fssai?.trim() || null,
     countryOfOrigin: row.country_of_origin?.trim() || null,
     ean: row.ean_code ?? null,
+    titleLines: lines(row.name_on_label, 2),
+    marketer,
+    packer,
+    importer: block(row.importer_name, row.importer_address, row.importer_fssai),
+    storageLines: lines(row.storage_text, 2),
   };
+}
+
+/** Non-blank lines of a master text, at most `max` (the rest joins the last). */
+function lines(text: string | null | undefined, max: number): string[] {
+  const all = (text ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return all.length > max ? [...all.slice(0, max - 1), all.slice(max - 1).join(" ")] : all;
+}
+
+function block(name: string | null | undefined, address: string | null | undefined,
+  fssai: string | null | undefined): LabelBlock | null {
+  const n = (name ?? "").trim();
+  if (!n) return null;
+  return { name: n, address: lines(address, 2), fssai: (fssai ?? "").trim() || null };
 }
 
 // ── SVG building ─────────────────────────────────────────────────────────────
@@ -444,9 +506,88 @@ export function importedStickerSvg(s: CartonSticker, measure: Measure, art: Stic
 
 export function cartonStickerSvg(s: CartonSticker, measure: Measure, art: StickerArt, qrSvg: string | null = null,
   fauxMedium = true): string {
-  return s.format === "dmart_brand"
-    ? dmartBrandStickerSvg(s, measure, qrSvg, fauxMedium)
-    : importedStickerSvg(s, measure, art, qrSvg);
+  if (s.format === "dmart_brand") return dmartBrandStickerSvg(s, measure, qrSvg, fauxMedium);
+  if (s.format === "delmonte") {
+    if (!art.delmonte) throw new Error("The Del Monte sticker artwork did not load.");
+    return delmonteStickerSvg(s, measure, art.delmonte, qrSvg);
+  }
+  return importedStickerSvg(s, measure, art, qrSvg);
+}
+
+// ── Del Monte layout ─────────────────────────────────────────────────────────
+// Positions are the label's own (Candor_Medjoul_Large_500g_Label_4x4.svg, a
+// 101.6 mm page in mm): text Arial bold 2.469 mm, title 3.704 mm, barcode
+// digits 4.057 mm regular. Each block — name line, two address lines, FSSAI
+// mark + licence — keeps its slot, so a one-line address leaves its second line
+// blank and an absent "Imported by" leaves its slot empty, as BarTender would.
+export const DELMONTE_LAYOUT = {
+  text: 2.469,
+  title: { x: 61.286, y: [7.386, 11.404], size: 3.704, maxW: 51 },
+  blocks: { marketer: 16.2, packer: 29.26, importer: 42.32 },   // name-line baselines
+  lineStep: 2.86,
+  fssai: { dx: 4.9, dy: 6.412, w: 6.6, h: 3.538, licX: 13.1, licDy: 9.2 },
+  origin: 55.38,
+  storage: [59.24, 62.1],
+  net: 65.96,
+  rows: [69.82, 72.68, 75.54],
+  colonX: 33, valueX: 34.75,
+  nonRetail: 79.4,
+  left: 4.6,
+  wideRight: 86.4,      // above the stacking column (y < 53)
+  narrowRight: 69.6,    // beside it
+  ean: { x: 7.6, y: 81.1, module: 0.34867, bar: 13.145, guard: 14.745, digit: 4.057, baseline: 97.6, leadX: 6.903 },
+  qr: { x: 43.438, y: 82.508, size: 15.778 },  // the sample's 21-module QR + a 1-module quiet zone
+} as const;
+
+/** Del Monte carton sticker. `qrSvg` is the carton's QR (its box id). */
+export function delmonteStickerSvg(s: CartonSticker, measure: Measure, art: DelmonteArt, qrSvg: string | null = null): string {
+  const D = DELMONTE_LAYOUT;
+  const t = (str: string, x: number, y: number, right: number, size: number = D.text) =>
+    text(str, { x, y, size, maxW: right - x }, measure);
+  const wide = (y: number) => (y < 53 ? D.wideRight : D.narrowRight);
+
+  const out = [svgOpen(), art.fssaiDefs, `<g fill="#000">`, art.border, art.candorLogo, art.vegMark];
+  // Title: two lines as the sample, or one centred between them.
+  const title = s.titleLines.length ? s.titleLines : [s.name];
+  const ys = title.length === 1 ? [(D.title.y[0] + D.title.y[1]) / 2] : D.title.y;
+  title.forEach((line, i) => out.push(text(line, {
+    x: D.title.x, y: Number(ys[i].toFixed(3)), size: D.title.size, anchor: "middle", maxW: D.title.maxW }, measure)));
+
+  const putBlock = (label: string, b: LabelBlock | null, y0: number) => {
+    if (!b) return;
+    out.push(t(`${label} : ${b.name}`, D.left, y0, wide(y0)));
+    b.address.forEach((line, i) => {
+      const y = Number((y0 + (i + 1) * D.lineStep).toFixed(3));
+      out.push(t(line, D.left, y, wide(y)));
+    });
+    if (b.fssai) {
+      const fy = Number((y0 + D.fssai.dy).toFixed(3));
+      out.push(`<use href="#cl-dm-fssai" x="${D.fssai.dx}" y="${fy}" width="${D.fssai.w}" height="${D.fssai.h}"/>`);
+      const ly = Number((y0 + D.fssai.licDy).toFixed(3));
+      out.push(t(`Lic. No. ${b.fssai}`, D.fssai.licX, ly, wide(ly)));
+    }
+  };
+  putBlock("Marketed by", s.marketer, D.blocks.marketer);
+  putBlock("Packed at", s.packer, D.blocks.packer);
+  putBlock("Imported by", s.importer, D.blocks.importer);
+
+  if (s.countryOfOrigin) out.push(t(`Country of Origin: ${s.countryOfOrigin}`, D.left, D.origin, D.narrowRight));
+  s.storageLines.forEach((line, i) => out.push(t(line, D.left, D.storage[i], D.narrowRight)));
+  out.push(t(s.netLine, D.left, D.net, D.narrowRight));
+  const rows: [string, string][] = [["BATCH NO.", s.batchNo], ["DATE OF PACKAGING", s.packingDate], ["USE BY DATE", s.useBy]];
+  rows.forEach(([label, value], i) => {
+    out.push(t(label, D.left, D.rows[i], D.colonX - 0.5));
+    out.push(t(":", D.colonX, D.rows[i], D.narrowRight));
+    out.push(t(value, D.valueX, D.rows[i], D.narrowRight));
+  });
+  out.push(t("NON RETAIL CONTAINER", D.left, D.nonRetail, D.narrowRight));
+  if (s.ean) {
+    out.push(ean13Svg(s.ean, D.ean.x, D.ean.y, D.ean.module, D.ean.bar, D.ean.guard, D.ean.digit,
+      { baseline: D.ean.baseline, leadX: D.ean.leadX, leadAnchor: "end" }));
+  }
+  if (qrSvg && s.boxId) out.push(placeArt(qrSvg, D.qr.x, D.qr.y, D.qr.size, D.qr.size));
+  out.push(art.stacking, art.handlingIcons, "</g>", "</svg>");
+  return out.join("");
 }
 
 /** The print document: one sticker per page, in the order given (each carton

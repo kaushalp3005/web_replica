@@ -9,11 +9,14 @@
 //
 // Text is measured here on a canvas with the font the sticker prints in, so a
 // name too long for its slot is squeezed to fit rather than cut. Loaded only
-// when someone prints (the artwork module is ~50 KB).
+// when someone prints (the artwork modules are ~50 KB each).
 
 import QRCode, { type QRCodeToStringOptions } from "qrcode";
 import { ARIAL_FONT, DMART_MEDIUM_FAMILY, cartonSticker, cartonStickerDocument, cartonStickerSvg, type CartonLabelData, type CartonPrintInput, type Measure } from "./cartonLabel";
 import { FSSAI_LOGO_SVG, HANDLING_ICONS_SVG, STACKING_HEIGHT_SVG } from "./cartonLabelArt";
+import {
+  DM_BORDER, DM_CANDOR_LOGO, DM_FSSAI_DEFS, DM_HANDLING_ICONS, DM_STACKING, DM_VEG_MARK,
+} from "./cartonLabelArtDelmonte";
 import { printHtml, yieldToMain } from "./_qrStickerPrint";
 
 // Vector SVG, error-correction M. Quiet zone 1 module: the sticker leaves white
@@ -22,7 +25,13 @@ import { printHtml, yieldToMain } from "./_qrStickerPrint";
 // sizes it, so the <svg> carries only its viewBox.
 const QR_OPTS: QRCodeToStringOptions = { type: "svg", errorCorrectionLevel: "M", margin: 1 };
 
-const ART = { fssaiLogo: FSSAI_LOGO_SVG, handlingIcons: HANDLING_ICONS_SVG, stackingHeight: STACKING_HEIGHT_SVG };
+const ART = {
+  fssaiLogo: FSSAI_LOGO_SVG, handlingIcons: HANDLING_ICONS_SVG, stackingHeight: STACKING_HEIGHT_SVG,
+  delmonte: {
+    border: DM_BORDER, candorLogo: DM_CANDOR_LOGO, vegMark: DM_VEG_MARK,
+    fssaiDefs: DM_FSSAI_DEFS, stacking: DM_STACKING, handlingIcons: DM_HANDLING_ICONS,
+  },
+};
 
 // Measures in the family the text is drawn in (the sticker passes its own), so
 // a PC with Swiss 721 squeezes by Swiss 721's widths and one without by Arial's.

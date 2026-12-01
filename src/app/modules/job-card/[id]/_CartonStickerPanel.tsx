@@ -1,7 +1,7 @@
 "use client";
 
 // Boxes printing tab, packing (FG) cards of a customer with a carton sticker
-// format (DMart): print one 101.6 mm square sticker per shipper carton, each
+// format (DMart, Del Monte): print one 101.6 mm square sticker per shipper carton, each
 // with its own QR.
 //
 // The article's sticker data (name as printed, MRP, packets per carton, shelf
@@ -178,7 +178,7 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
         <p className="text-[12px] italic text-[var(--text-muted)]">Loading…</p>
       ) : data.reason === "master_not_installed" ? (
         <p className="text-[13px] text-[var(--text-primary)]">
-          Carton stickers aren&apos;t set up on this server&apos;s database yet — migration 143 (carton label master) has to be run first.
+          Carton stickers aren&apos;t set up on this server&apos;s database yet — migrations 143 and 144 (carton label master) have to be run first.
         </p>
       ) : !label ? (
         <p className="text-[13px] text-[var(--text-primary)]">

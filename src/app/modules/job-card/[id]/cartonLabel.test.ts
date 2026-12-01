@@ -1,6 +1,6 @@
 // node "src/app/modules/job-card/[id]/cartonLabel.test.ts"
 import {
-  cartonSticker, cartonStickerDocument, dmartBrandStickerSvg, ean13Modules, ean13Svg, ean13Valid,
+  cartonSticker, cartonStickerDocument, cartonStickerSvg, dmartBrandStickerSvg, ean13Modules, ean13Svg, ean13Valid,
   fmtDmy, importedStickerSvg, istTodayYmd, money, netLine, trimNum, expiryYmd,
   type CartonLabelData, type Measure,
 } from "./cartonLabel.ts";
@@ -174,6 +174,71 @@ check("each page its own QR, in order (the encoder input differs per carton)",
 check("page is 101.6 mm square", doc.includes("@page{size:101.6mm 101.6mm;margin:0}"), true);
 check("no script in the print document", /<script/i.test(doc), false);
 check("no cartons, no pages", (cartonStickerDocument([]).match(/class="pg"/g) ?? []).length, 0);
+
+// ── Del Monte (Candor_Medjoul_Large_500g_Label_4x4.svg, 1 Dec 2026) ─────────
+const MEDJOUL: CartonLabelData = {
+  label_format: "delmonte", name_on_label: "LARGE\nMEDJOUL DATES 500g", pack_size_g: 500, packets_per_carton: 16,
+  mrp: null, shelf_life_months: 6, ean_code: "7290104570551", country_of_origin: "ISRAEL",
+  marketer_name: "Del Monte Foods Private Limited",
+  marketer_address: "Ground Floor, 31, Sarojini Devi Road, Secunderabad - 500003,\nTelangana",
+  marketer_fssai: "10012064000180",
+  packer_name: "Candor Foods Private Limited",
+  packer_address: "W202A, MIDC, TTC Industrial Area, Khairne, Navi Mumbai, Thane,\nMaharashtra - 400710.",
+  packer_fssai: "10016022005363",
+  importer_name: "AAT Impex Private Limited",
+  importer_address: "BLOCK NO. 981/002, NAVAGAM ROAD, BAREJA, Ahmedabad\nMunicipal Corporation, Ahmedabad, Gujarat - 382425",
+  importer_fssai: "10723999000275",
+  storage_text: "Store under refrigeration at 2–4 °C.\nFor extended shelf-life can be stored at −18 °C",
+};
+const dmArt = { ...art, delmonte: { border: "<!--border-->", candorLogo: "<!--logo-->", vegMark: "<!--veg-->",
+  fssaiDefs: "<!--fssai-defs-->", stacking: "<!--stacking-->", handlingIcons: "<!--icons-->" } };
+check("Del Monte net quantity, as printed", netLine("delmonte", 500, 16), "NET QUANTITY : 16 Nos. × 500 g = 8 kg");
+const dm = cartonSticker(MEDJOUL, { batchNo: "JGB14", packingYmd: "2026-07-14", packets: 16, boxId: "90142393-1" });
+check("Medjoul sticker = the sample (use-by 6 months − 1 day)", [dm.packingDate, dm.useBy, dm.netLine],
+  ["14/07/2026", "13/01/2027", "NET QUANTITY : 16 Nos. × 500 g = 8 kg"]);
+check("title on its two lines", dm.titleLines, ["LARGE", "MEDJOUL DATES 500g"]);
+check("blocks carried whole", [dm.marketer?.name, dm.marketer?.address.length, dm.packer?.fssai, dm.importer?.fssai],
+  ["Del Monte Foods Private Limited", 2, "10016022005363", "10723999000275"]);
+check("storage on its two lines", dm.storageLines.length, 2);
+throws("no marketer block", () => cartonSticker({ ...MEDJOUL, marketer_name: null }, { batchNo: "B", packingYmd: "2026-07-14", packets: 16 }), "Marketed by");
+throws("bad EAN", () => cartonSticker({ ...MEDJOUL, ean_code: "7290104570552" }, { batchNo: "B", packingYmd: "2026-07-14", packets: 16 }), "EAN");
+throws("Del Monte layout without its artwork", () => cartonStickerSvg(dm, measure, art, QR), "artwork");
+const dmSvg = cartonStickerSvg(dm, measure, dmArt, QR);
+for (const t of [">LARGE<", ">MEDJOUL DATES 500g<", ">Marketed by : Del Monte Foods Private Limited<",
+  ">Ground Floor, 31, Sarojini Devi Road, Secunderabad - 500003,<", ">Telangana<", ">Lic. No. 10012064000180<",
+  ">Packed at : Candor Foods Private Limited<", ">Lic. No. 10016022005363<", ">Imported by : AAT Impex Private Limited<",
+  ">Lic. No. 10723999000275<", ">Country of Origin: ISRAEL<", ">Store under refrigeration at 2–4 °C.<",
+  ">NET QUANTITY : 16 Nos. × 500 g = 8 kg<", ">BATCH NO.<", ">JGB14<", ">DATE OF PACKAGING<", ">14/07/2026<",
+  ">USE BY DATE<", ">13/01/2027<", ">NON RETAIL CONTAINER<"]) {
+  check(`Del Monte sticker prints "${t}"`, dmSvg.includes(t), true);
+}
+check("artwork: border, logo, veg mark, FSSAI defs, stacking, icons",
+  ["border", "logo", "veg", "fssai-defs", "stacking", "icons"].every((k) => dmSvg.includes(`<!--${k}-->`)), true);
+check("title where the sample has it", [/<text x="61.286" y="7.386" font-size="3.704"[^>]*>LARGE</.test(dmSvg),
+  /<text x="61.286" y="11.404" font-size="3.704"[^>]*>MEDJOUL DATES 500g</.test(dmSvg)], [true, true]);
+check("text on the sample's baselines", ["16.2", "19.06", "21.92", "25.4", "29.26", "38.46", "42.32", "51.52", "55.38",
+  "59.24", "62.1", "65.96", "69.82", "72.68", "75.54", "79.4"].every((y) => dmSvg.includes(` y="${y}" font-size="2.469"`)), true);
+check("three FSSAI marks at the sample's places",
+  [...dmSvg.matchAll(/<use href="#cl-dm-fssai" x="4.9" y="([\d.]+)" width="6.6" height="3.538"\/>/g)].map((m) => m[1]),
+  ["22.612", "35.672", "48.732"]);
+check("QR in the sample's QR box (+ its quiet zone)", dmSvg.includes('<svg x="43.438" y="82.508" width="15.778" height="15.778" '), true);
+check("barcode digits on the sample's baseline, leading digit end-anchored at 6.903",
+  /<text x="6.903" y="97.600" font-size="4.057" font-weight="normal" text-anchor="end">7</.test(dmSvg), true);
+const DM_BARS: [number, number][] = [[7.6,0.349],[8.297,0.349],[9.343,0.349],[10.389,0.697],[11.784,0.349],[12.481,1.046],[14.573,0.697],[15.619,0.349],[16.317,0.697],[17.712,0.697],[19.455,0.697],[20.501,0.349],[21.547,1.046],[22.942,0.349],[23.639,0.349],[24.336,0.349],[25.034,0.349],[26.08,1.046],[27.474,0.349],[28.869,0.349],[29.915,1.046],[31.658,0.349],[32.356,0.349],[33.402,1.046],[34.797,0.349],[35.843,1.046],[37.237,0.697],[38.632,0.697],[39.678,0.349],[40.375,0.349]];
+check("EAN 7290104570551 bars = the sample's", runs(ean13Modules("7290104570551")), fromSvg(DM_BARS, 7.6, 40.375));
+const ourBars = [...dmSvg.matchAll(/<rect x="([\d.]+)" y="81.100" width="([\d.]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
+check("and drawn at the sample's x positions (±0.01 mm)", ourBars.length === DM_BARS.length
+  && ourBars.every(([x, w], i) => Math.abs(x - DM_BARS[i][0]) < 0.011 && Math.abs(w - DM_BARS[i][1]) < 0.011), true);
+const noImporter = cartonStickerSvg(cartonSticker({ ...MEDJOUL, importer_name: null, importer_address: null, importer_fssai: null },
+  { batchNo: "B", packingYmd: "2026-07-14", packets: 16 }), measure, dmArt, null);
+check("no importer: no block, two FSSAI marks", [noImporter.includes("Imported by"), (noImporter.match(/<use href/g) ?? []).length], [false, 2]);
+const oneLine = cartonStickerSvg(cartonSticker({ ...MEDJOUL, name_on_label: "PRUNES 130g" },
+  { batchNo: "B", packingYmd: "2026-07-14", packets: 40 }), measure, dmArt, null);
+check("a one-line title sits between the two lines", /<text x="61.286" y="9.395" [^>]*>PRUNES 130g</.test(oneLine), true);
+const longTitle = cartonStickerSvg(cartonSticker({ ...MEDJOUL, name_on_label: "ROYAL ARABIAN ZAHIDI DATES\n450g" },
+  { batchNo: "B", packingYmd: "2026-07-14", packets: 24 }), measure, dmArt, null);
+check("a long title is squeezed to the title width, not cut", /textLength="51.00"[^>]*>ROYAL ARABIAN ZAHIDI DATES</.test(longTitle), true);
+check("a short one is left alone", /textLength[^>]*>450g</.test(longTitle), false);
 
 if (failures) { console.error(`${failures} failure(s)`); process.exit(1); }
 console.log("cartonLabel: all checks passed");

@@ -3,14 +3,15 @@
 //
 // One row per customer + article: what a shipper-carton sticker prints that the
 // ERP does not otherwise know (name as printed, pack size, packets per carton,
-// MRP, shelf life in months, and for imported fruit the importer block + EAN).
-// Only DMart has a sticker format so far.
+// MRP, shelf life in months, the importer / marketer / packer blocks, storage,
+// EAN). Two customers have sticker formats: DMart and Del Monte (migration 144).
 
 import { apiFetch, readApiErrorMessage } from "@/lib/auth";
 
-export type LabelFormat = "dmart_brand" | "imported";
+export type LabelFormat = "dmart_brand" | "imported" | "delmonte";
 
 export const LABEL_FORMAT_NAME: Record<LabelFormat, string> = {
+  delmonte: "Del Monte (Candor-packed)",
   dmart_brand: "DMart brand (Healthy Choice / Premia)",
   imported: "Imported dried fruit (Candor)",
 };
@@ -30,6 +31,13 @@ export type CartonLabel = {
   importer_fssai: string | null;
   country_of_origin: string | null;
   ean_code: string | null;
+  marketer_name: string | null;
+  marketer_address: string | null;
+  marketer_fssai: string | null;
+  packer_name: string | null;
+  packer_address: string | null;
+  packer_fssai: string | null;
+  storage_text: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -148,3 +156,49 @@ export async function updateCartonLabel(labelId: number, patch: Partial<CartonLa
   });
   return (await json<{ label: CartonLabel }>(res, "Could not save the carton label.")).label;
 }
+
+// ── Customers with a sticker format ──────────────────────────────────────────
+export type CartonCustomerKey = "dmart" | "delmonte";
+
+export type CartonCustomer = {
+  key: CartonCustomerKey;
+  label: string;
+  /** The layouts this customer's stickers use (the server enforces the same). */
+  formats: LabelFormat[];
+  /** How job cards / SOs spell the customer (the server's rule, for UX only). */
+  pattern: RegExp;
+};
+
+export const CARTON_CUSTOMERS: CartonCustomer[] = [
+  { key: "dmart", label: "DMart (Avenue Supermarts)", formats: ["dmart_brand", "imported"],
+    pattern: /avenue\s*super\s*marts?|\bd\s*-?\s*mart\b/i },
+  { key: "delmonte", label: "Del Monte Foods", formats: ["delmonte"],
+    pattern: /\bdel\s*-?\s*monte\b/i },
+];
+
+/** Which customer's carton sticker a job card prints, from its customer name. */
+export function cartonCustomerOf(customerName: string | null | undefined): CartonCustomer | null {
+  const name = (customerName ?? "").replace(/\s+/g, " ").trim();
+  return name ? CARTON_CUSTOMERS.find((c) => c.pattern.test(name)) ?? null : null;
+}
+
+/** What a new Del Monte article starts with on the Carton Labels screen: the
+ *  Large Medjoul Dates 500 g label (Candor_Medjoul_Large_500g_Label_4x4.svg,
+ *  1 Dec 2026). Every field is the article's own once saved — change what
+ *  differs (title, importer, origin, storage, EAN, pack, shelf life). */
+export const DELMONTE_TEMPLATE = {
+  pack_size_g: 500,
+  packets_per_carton: 16,
+  shelf_life_months: 6,
+  marketer_name: "Del Monte Foods Private Limited",
+  marketer_address: "Ground Floor, 31, Sarojini Devi Road, Secunderabad - 500003,\nTelangana",
+  marketer_fssai: "10012064000180",
+  packer_name: "Candor Foods Private Limited",
+  packer_address: "W202A, MIDC, TTC Industrial Area, Khairne, Navi Mumbai, Thane,\nMaharashtra - 400710.",
+  packer_fssai: "10016022005363",
+  importer_name: "AAT Impex Private Limited",
+  importer_address: "BLOCK NO. 981/002, NAVAGAM ROAD, BAREJA, Ahmedabad\nMunicipal Corporation, Ahmedabad, Gujarat - 382425",
+  importer_fssai: "10723999000275",
+  country_of_origin: "ISRAEL",
+  storage_text: "Store under refrigeration at 2–4 °C.\nFor extended shelf-life can be stored at −18 °C",
+} as const;

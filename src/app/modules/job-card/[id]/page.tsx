@@ -53,7 +53,8 @@ import { MaterialAllocationTab } from "./_MaterialAllocationTab";
 import { rollupByArticle, matchIssues, varianceBaseline, type ArticleIssue, type VarianceBaseline } from "@/lib/scanRollup";
 import { boxingState, rollupBoxesByBatch, type BoxingBatch } from "@/lib/job-card-boxing";
 import { SfgProducedBoxes, type BatchOpt } from "./_SfgProducedBoxes";
-import { labelCustomer, type BoxLabelContext } from "./boxLabel";
+import type { BoxLabelContext } from "./boxLabel";
+import { cartonCustomerOf } from "@/lib/carton-labels";
 import { CartonStickerPanel } from "./_CartonStickerPanel";
 import { isPackingStage, packingDisplayName } from "@/lib/job-card-packing-name";
 // W4-MED-3/M10 — single subscription via context (see _UserContext.tsx).
@@ -2883,9 +2884,9 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
       ) : null}
 
       {/* Packaging (FG) cards for a customer with a carton sticker format
-          (DMart): print the shipper-carton stickers. Producer cards box their
-          SFG below instead, so the panel stays off them. */}
-      {!isProducer && labelCustomer(detail.customer_name, false).kind === "dmart" ? (
+          (DMart, Del Monte): print the shipper-carton stickers. Producer cards
+          box their SFG below instead, so the panel stays off them. */}
+      {!isProducer && cartonCustomerOf(detail.customer_name) ? (
         <CartonStickerPanel jobCardId={jcId} />
       ) : null}
 
