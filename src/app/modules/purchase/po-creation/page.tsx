@@ -127,7 +127,7 @@ export default function PoCreationPage(): React.JSX.Element {
       page: cache.page ?? 1,
       page_size: DEFAULT_QUERY.page_size,
       entity: cache.entity ?? "",
-      po_number_contains: cache.search ?? "",
+      search: cache.search ?? "",
       po_date_from: cache.dateFrom ?? "",
       po_date_to: cache.dateTo ?? "",
       vendor_supplier_name_contains: cache.adv?.vendor_supplier_name_contains ?? "",
@@ -143,13 +143,13 @@ export default function PoCreationPage(): React.JSX.Element {
     () => new Set(cache?.expanded ?? []),
   );
 
-  // ── Debounce search → query.po_number_contains ────────────────────────────
+  // ── Debounce search → query.search (PO no., transaction no. or article) ───
 
   const isFirstSearch = useRef(true);
   useEffect(() => {
     if (isFirstSearch.current) { isFirstSearch.current = false; return; }
     const t = setTimeout(() => {
-      setQuery((prev) => ({ ...prev, po_number_contains: search.trim(), page: 1 }));
+      setQuery((prev) => ({ ...prev, search: search.trim(), page: 1 }));
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [search]);

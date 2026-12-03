@@ -8,7 +8,7 @@ import { sessionLoad, sessionSave, sessionClear } from "./session-state";
 const KEY = "po-creation.list-state";
 
 export interface PoListCache {
-  search: string;                 // → po_number_contains
+  search: string;                 // → search (PO no., transaction no. or article)
   entity: "" | "cfpl" | "cdpl";
   dateFrom: string;
   dateTo: string;

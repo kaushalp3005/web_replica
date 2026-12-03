@@ -51,12 +51,12 @@ export default function MaterialInPage(): React.JSX.Element {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [walkInOpen, setWalkInOpen] = useState(false);
 
-  // ── Debounce search → query.po_number_contains ────────────────────────────
+  // ── Debounce search → query.search (PO no., transaction no. or article) ───
   const isFirstSearch = useRef(true);
   useEffect(() => {
     if (isFirstSearch.current) { isFirstSearch.current = false; return; }
     const t = setTimeout(() => {
-      setQuery((prev) => ({ ...prev, po_number_contains: search.trim(), page: 1 }));
+      setQuery((prev) => ({ ...prev, search: search.trim(), page: 1 }));
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [search]);

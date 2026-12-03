@@ -158,6 +158,7 @@ export interface PoListQuery {
   sort?: string; // "<col>:<dir>"
   entity?: string;
   po_number_contains?: string;
+  search?: string; // the search box: part of the PO number, transaction number or an article
   vendor_supplier_name_contains?: string;
   order_reference_no_contains?: string;
   narration_contains?: string;
