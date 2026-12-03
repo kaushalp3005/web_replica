@@ -33,8 +33,10 @@ import {
   arrivalsSummary,
 } from "@/lib/qc";
 import { SendIntimationModal } from "./_SendIntimationModal";
-import { ALL_SITES, initialChoice, seesEverySite, siteChoices, siteSectionLabel, sitesFor } from "./_siteSection";
-import { lastBoxLabel, sectionSort } from "./_receiving";
+import { ALL_SITES, initialChoice, rowSite, seesEverySite, siteChoices, siteSectionLabel, sitesFor } from "./_siteSection";
+import { lastBoxLabel, nextSort, sectionSort } from "./_receiving";
+import { dayLabel } from "./_poSummary";
+import { PoSummaryCards } from "./_PoSummaryCards";
 
 // ── QC status helpers ─────────────────────────────────────────────────────────
 
@@ -49,7 +51,8 @@ const SHOW_QC_STATUS = false;
 //   • Site PO      — not wholly received yet (nothing, or part: tagged
 //                    "Partially received"), consignee address is for the user's
 //                    plant (W202 / A185 / A68 …, read off the address; _siteSection)
-//   • Pending PO   — not wholly received yet, addressed elsewhere or not at all
+//   • Pending PO   — not wholly received yet, addressed elsewhere or not at all;
+//                    warehouses outside the user's access come last, view only
 //   • Completed PO — the whole order received (fully / extra received), whatever
 //                    the site; the latest received first (_receiving)
 // The partition is mutually exclusive and decided SERVER-SIDE via the `section`
@@ -114,7 +117,7 @@ export interface MaterialInListProps {
 }
 
 // Columns sortable in the backend whitelist that are shown in this view.
-const SORTABLE_COLS = ["po_number", "vendor_supplier_name", "transaction_no"] as const;
+const SORTABLE_COLS = ["po_date", "po_number", "vendor_supplier_name", "transaction_no"] as const;
 
 export function MaterialInList(props: MaterialInListProps): React.JSX.Element {
   const { query, onQueryChange, search, onSearch, expanded, onToggleExpand } = props;
@@ -134,7 +137,7 @@ export function MaterialInList(props: MaterialInListProps): React.JSX.Element {
   // ── Site section: which consignee sites it shows ───────────────────────────
   // The warehouses in the user's access (admins and unlocked users: all). With
   // several, the user picks one or all; the pick is remembered per browser.
-  // Other sites' POs are kept out of every section server side (po_site_scope).
+  // Other warehouses' POs come after the user's own, view only (po_site_scope).
   const { isAdmin, warehouses } = useUserScope();
   const everySite = seesEverySite(isAdmin, warehouses);
   const choices = siteChoices(isAdmin, warehouses);
@@ -450,17 +453,14 @@ export function MaterialInList(props: MaterialInListProps): React.JSX.Element {
   }, [Array.from(expanded).sort().join(",")]);
 
   // ── Sort helper ────────────────────────────────────────────────────────────
-  function currentSort(): { col: string; dir: "asc" | "desc" } {
-    const s = query.sort ?? "po_date:desc";
-    const [col, dir] = s.split(":");
-    return { col: col ?? "po_date", dir: (dir as "asc" | "desc") ?? "desc" };
+  function currentSort(key: GroupKey): { col: string; dir: "asc" | "desc" } {
+    const [col, dir] = sectionSort(key, query.sort).split(":");
+    return { col, dir: dir === "asc" ? "asc" : "desc" };
   }
 
-  function handleSort(col: string) {
+  function handleSort(key: GroupKey, col: string) {
     if (!(SORTABLE_COLS as readonly string[]).includes(col)) return;
-    const { col: activeCol, dir } = currentSort();
-    const newDir = activeCol === col ? (dir === "asc" ? "desc" : "asc") : "asc";
-    onQueryChange({ sort: `${col}:${newDir}`, page: 1 });
+    onQueryChange({ sort: nextSort(key, query.sort, col), page: 1 });
   }
 
   // ── Open send intimation modal for a row ───────────────────────────────────
@@ -550,9 +550,9 @@ export function MaterialInList(props: MaterialInListProps): React.JSX.Element {
               ) : undefined}
               emptyText={g.key !== "site" ? undefined : choices.length === 0
                 ? "Your access has no warehouse, so no PO is matched to a site."
-                : "No unreceived PO is addressed to this site. POs uploaded without a Consignee Address stay under Pending."}
-              sort={currentSort()}
-              onSort={handleSort}
+                : "No PO with material still due is for this site (booked to it on the inward, or addressed to it). POs with neither stay under Pending."}
+              sort={currentSort(g.key)}
+              onSort={(col) => handleSort(g.key, col)}
               collapsed={collapsedGroups.has(g.key)}
               onToggle={() => toggleGroup(g.key)}
               onPage={(p) => void loadSectionPage(g.key, p)}
@@ -1264,13 +1264,14 @@ function ArticlesSummary({
 // ── Action buttons (view + send — no delete) ──────────────────────────────────
 
 function ActionBtns({
-  onToggle, onSend, onInward, isOpen, canSend,
+  onToggle, onSend, onInward, isOpen, canSend, viewOnly,
 }: {
   onToggle: () => void;
   onSend: () => void;
   onInward: () => void;
   isOpen: boolean;
   canSend: boolean;
+  viewOnly: boolean; // another warehouse's PO
 }) {
   return (
     <div className="flex items-center gap-1">
@@ -1290,19 +1291,25 @@ function ActionBtns({
         </svg>
       </button>
       {/* Inward (right arrow) — open box-wise receiving for this transaction */}
-      <button
-        type="button"
-        onClick={onInward}
-        title="Open inward entry"
-        aria-label="Open inward entry"
-        className="p-1 rounded hover:bg-[#eaf0fb] text-[var(--text-secondary)] hover:text-[#2c5fa8]"
-      >
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-          <line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" />
-        </svg>
-      </button>
+      {viewOnly ? (
+        <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap" title="This PO is for another warehouse">
+          View only
+        </span>
+      ) : (
+        <button
+          type="button"
+          onClick={onInward}
+          title="Open inward entry"
+          aria-label="Open inward entry"
+          className="p-1 rounded hover:bg-[#eaf0fb] text-[var(--text-secondary)] hover:text-[#2c5fa8]"
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" />
+          </svg>
+        </button>
+      )}
       {/* Send intimation — gated on material_in/point/create */}
-      {canSend ? (
+      {canSend && !viewOnly ? (
         <button
           type="button"
           onClick={onSend}
@@ -1402,6 +1409,7 @@ function SectionPanel({
                 <tr className="border-b border-[var(--aws-border)]">
                   <Th width={32}>{null}</Th>
                   <Th sortable col="transaction_no" sort={sort} onSort={onSort}>Transaction No</Th>
+                  <Th sortable col="po_date" sort={sort} onSort={onSort}>PO Date</Th>
                   <Th>Entity</Th>
                   <Th>Site</Th>
                   <Th sortable col="po_number" sort={sort} onSort={onSort}>PO Number</Th>
@@ -1503,9 +1511,10 @@ function MaterialInTableRow({
         <td className="px-3 py-2 font-mono text-[12px] text-[var(--aws-link)] whitespace-nowrap">
           {row.transaction_no || "—"}
         </td>
+        <td className="px-3 py-2 whitespace-nowrap">{dayLabel(row.po_date)}</td>
         <td className="px-3 py-2 whitespace-nowrap"><EntityPill entity={row.entity} /></td>
         <td className="px-3 py-2 whitespace-nowrap font-mono text-[12px]" title={row.consignee_address ?? ""}>
-          {row.consignee_site || "—"}
+          {rowSite(row) || "—"}
         </td>
         <td className="px-3 py-2 font-mono text-[12px] whitespace-nowrap">
           {row.po_number || "—"}
@@ -1524,13 +1533,13 @@ function MaterialInTableRow({
           </div>
         </td>
         <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
-          <ActionBtns onToggle={onToggle} onSend={onSend} onInward={onInward} isOpen={isOpen} canSend={canSend} />
+          <ActionBtns onToggle={onToggle} onSend={onSend} onInward={onInward} isOpen={isOpen} canSend={canSend} viewOnly={row.other_site === true} />
         </td>
       </tr>
       {isOpen ? (
         <tr className="border-b border-[var(--aws-border)] bg-[var(--surface-subtle)]">
-          <td colSpan={9} className="px-3 py-3" style={{ borderLeft: "3px solid var(--aws-orange)" }}>
-            <MaterialInDetailPanel key={row.transaction_no} linesState={linesState} arrivalsState={arrivalsState} receiptState={receiptState} />
+          <td colSpan={10} className="px-3 py-3" style={{ borderLeft: "3px solid var(--aws-orange)" }}>
+            <MaterialInDetailPanel key={row.transaction_no} row={row} linesState={linesState} arrivalsState={arrivalsState} receiptState={receiptState} />
           </td>
         </tr>
       ) : null}
@@ -1574,13 +1583,14 @@ function MaterialInMobileCard({
               {row.transaction_no || "—"}
             </span>
             <EntityPill entity={row.entity} />
-            {row.consignee_site ? (
-              <span className="font-mono text-[11px] text-[var(--text-secondary)]" title={row.consignee_address ?? ""}>{row.consignee_site}</span>
+            {rowSite(row) ? (
+              <span className="font-mono text-[11px] text-[var(--text-secondary)]" title={row.consignee_address ?? ""}>{rowSite(row)}</span>
             ) : null}
           </div>
           {/* Row 2: PO Number */}
           <p className="text-[11px] text-[var(--text-muted)] mb-0.5">
             PO: <span className="font-mono text-[var(--text-primary)]">{row.po_number || "—"}</span>
+            {" · "}<span className="whitespace-nowrap">{dayLabel(row.po_date)}</span>
           </p>
           {/* Row 3: Vendor */}
           <p className="text-[13px] text-[var(--text-primary)] truncate mb-1" title={row.vendor_supplier_name ?? ""}>
@@ -1599,24 +1609,26 @@ function MaterialInMobileCard({
         </div>
         {/* Actions */}
         <div className="shrink-0">
-          <ActionBtns onToggle={onToggle} onSend={onSend} onInward={onInward} isOpen={isOpen} canSend={canSend} />
+          <ActionBtns onToggle={onToggle} onSend={onSend} onInward={onInward} isOpen={isOpen} canSend={canSend} viewOnly={row.other_site === true} />
         </div>
       </div>
       {/* Expanded detail */}
       {isOpen ? (
         <div className="border-t border-[var(--aws-border)] p-3 bg-[var(--surface-subtle)]">
-          <MaterialInDetailPanel key={row.transaction_no} linesState={linesState} arrivalsState={arrivalsState} receiptState={receiptState} />
+          <MaterialInDetailPanel key={row.transaction_no} row={row} linesState={linesState} arrivalsState={arrivalsState} receiptState={receiptState} />
         </div>
       ) : null}
     </div>
   );
 }
 
-// ── Detail Panel — Articles + Received-vs-PO quantity breakdown ───────────────
+// ── Detail Panel — Articles + Received-vs-PO quantity breakdown, and beside
+// them (below, on a narrow screen) the PO's summary ───────────────────────────
 
 function MaterialInDetailPanel({
-  linesState, arrivalsState, receiptState,
+  row, linesState, arrivalsState, receiptState,
 }: {
+  row: PoListItem;
   linesState?: { lines?: PoLineOut[]; loading: boolean; error?: string };
   arrivalsState?: { arrivals?: ArrivalItem[]; loading: boolean; error?: string };
   receiptState?: ReceiptState;
@@ -1624,7 +1636,8 @@ function MaterialInDetailPanel({
   const lines = linesState?.lines ?? [];
 
   return (
-    <div className="space-y-3 text-[12px]">
+    <div className="grid gap-4 text-[12px] lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="space-y-3 min-w-0">
       {/* Articles (ordered) + per-article QC status */}
       <div className="space-y-1">
         <div className="text-[11px] uppercase tracking-wide font-bold text-[var(--text-muted)]">
@@ -1685,6 +1698,8 @@ function MaterialInDetailPanel({
 
       {/* Received vs PO quantity — drives the Completed status */}
       <ReceiptBreakdown receiptState={receiptState} />
+      </div>
+      <PoSummaryCards row={row} lines={linesState?.lines} receipt={receiptState?.summary} />
     </div>
   );
 }

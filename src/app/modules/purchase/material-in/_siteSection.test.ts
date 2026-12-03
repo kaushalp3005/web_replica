@@ -1,6 +1,6 @@
 // node src/app/modules/purchase/material-in/_siteSection.test.ts
 import assert from "node:assert/strict";
-import { ALL_SITES, initialChoice, seesEverySite, siteChoices, siteSectionLabel, sitesFor } from "./_siteSection.ts";
+import { ALL_SITES, initialChoice, rowSite, seesEverySite, siteChoices, siteSectionLabel, sitesFor } from "./_siteSection.ts";
 
 // Access → choices (warehouses only, every spelling of a grant counts).
 assert.deepEqual(siteChoices(false, ["W-202"]), ["W202"]);
@@ -32,3 +32,10 @@ assert.equal(siteSectionLabel(ALL_SITES, admin, true), "All sites PO");
 assert.equal(siteSectionLabel(ALL_SITES, [], false), "My site PO");
 
 console.log("siteSection: all checks passed");
+
+// The Site column: the Warehouse the inward is booked to (the backend's `site`),
+// else what the address says (a backend from before `site`).
+assert.equal(rowSite({ site: "Eskimo", consignee_site: "W202" }), "Eskimo");
+assert.equal(rowSite({ site: null, consignee_site: null }), null);
+assert.equal(rowSite({ consignee_site: "A185" }), "A185");
+assert.equal(rowSite({}), null);

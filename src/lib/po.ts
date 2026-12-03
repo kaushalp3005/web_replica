@@ -18,7 +18,9 @@ export interface PoListItem {
   narration?: string | null;
   vendor_supplier_name?: string | null;
   consignee_address?: string | null;
+  other_site?: boolean; // for a warehouse outside the user's access: view only
   consignee_site?: string | null; // plant the address is for: W202, A185, A68
+  site?: string | null; // the PO's site: the inward's Warehouse, else consignee_site
   supplier_id?: string | null;
   gross_total?: number | null;
   total_amount?: number | null;
@@ -166,6 +168,7 @@ export interface PoListQuery {
   // Material In dashboard section partition (server-side site/pending/completed).
   section?: "site" | "today" | "pending" | "completed";
   site?: string;       // consignee sites for the site section, comma-separated ("W202,A185")
+  all_sites?: boolean; // also list other warehouses' POs, after the user's own (Material In)
   today_date?: string; // older date partition: client local YYYY-MM-DD for "today"
 }
 
@@ -318,9 +321,27 @@ export interface ReceiptLine {
   ordered_count?: number | null;
   received_count: number;
   received_boxes: number;
+  received_gross_weight?: number | null; // null when no box records a gross weight
   weight_matched: boolean;
   count_matched: boolean;
   matched: boolean;
+}
+// The Stores team's details of a receipt (the Material In inward form).
+export interface ReceivingDetails {
+  warehouse?: string | null;
+  source_location?: string | null;
+  customer_party_name?: string | null;
+  invoice_number?: string | null;
+  challan_number?: string | null;
+  lr_number?: string | null;
+  vehicle_number?: string | null;
+  transporter_name?: string | null;
+  inward_authority?: string | null;
+  purchased_by?: string | null;
+  grn_number?: string | null;
+  system_grn_date?: string | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
 }
 export interface ReceiptSummary {
   transaction_no: string;
@@ -328,6 +349,7 @@ export interface ReceiptSummary {
   consignee_address?: string | null;
   completed: boolean; // received qty fully matches ordered on weight + count
   status?: string; // pending | partially received | fully received | extra received
+  receiving?: ReceivingDetails; // absent from an older backend
   total_lines: number;
   lines: ReceiptLine[];
 }

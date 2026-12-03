@@ -19,11 +19,13 @@ import { WalkInIntimationModal } from "./_WalkInIntimationModal";
 
 const SEARCH_DEBOUNCE_MS = 300;
 
+// No sort until a column is clicked: each section has its own order (_receiving).
+// Every location's POs, the user's own warehouses' first (also in the export).
 const DEFAULT_QUERY: PoListQuery = {
-  sort: "po_date:desc",
   page: 1,
   page_size: 50,
   entity: "",
+  all_sites: true,
 };
 
 // ── Page ──────────────────────────────────────────────────────────────────────
