@@ -86,10 +86,14 @@ export function PoSummaryCards({
     <div className="space-y-3 min-w-0">
       <Card title="Summary">
         <p className="text-[var(--text-secondary)]">
-          {dayLabel(row.po_date)}
-          {row.vendor_supplier_name ? ` · ${row.vendor_supplier_name}` : ""}
+          {row.vendor_supplier_name || "—"}
           {r?.customer_party_name && r.customer_party_name !== row.vendor_supplier_name ? ` / ${r.customer_party_name}` : ""}
         </p>
+        {/* Inward: when its first box was entered (the ERP keeps no other inward date). */}
+        <ChipRow tone="grey" items={[
+          ["PO date", row.po_date ? dayLabel(row.po_date) : null],
+          ["Inward", receipt?.inward_at ? dayTimeLabel(receipt.inward_at) : null],
+        ]} />
         {r && steps ? (
           <>
             <ChipRow tone="grey" items={[["From", r.source_location], ["Warehouse", r.warehouse]]} />

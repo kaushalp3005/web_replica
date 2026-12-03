@@ -34,7 +34,7 @@ import {
 } from "@/lib/qc";
 import { SendIntimationModal } from "./_SendIntimationModal";
 import { ALL_SITES, initialChoice, rowSite, seesEverySite, siteChoices, siteSectionLabel, sitesFor } from "./_siteSection";
-import { lastBoxLabel, nextSort, sectionSort } from "./_receiving";
+import { dateColumn, inwardDayLabel, lastBoxLabel, nextSort, sectionSort } from "./_receiving";
 import { dayLabel, receivedCount } from "./_poSummary";
 import { PoSummaryCards } from "./_PoSummaryCards";
 
@@ -117,7 +117,7 @@ export interface MaterialInListProps {
 }
 
 // Columns sortable in the backend whitelist that are shown in this view.
-const SORTABLE_COLS = ["po_date", "po_number", "vendor_supplier_name", "transaction_no"] as const;
+const SORTABLE_COLS = ["po_date", "first_received_at", "po_number", "vendor_supplier_name", "transaction_no"] as const;
 
 export function MaterialInList(props: MaterialInListProps): React.JSX.Element {
   const { query, onQueryChange, search, onSearch, expanded, onToggleExpand } = props;
@@ -1409,7 +1409,9 @@ function SectionPanel({
                 <tr className="border-b border-[var(--aws-border)]">
                   <Th width={32}>{null}</Th>
                   <Th sortable col="transaction_no" sort={sort} onSort={onSort}>Transaction No</Th>
-                  <Th sortable col="po_date" sort={sort} onSort={onSort}>PO Date</Th>
+                  <Th sortable col={dateColumn(meta.key)} sort={sort} onSort={onSort}>
+                    {meta.key === "completed" ? "Inward Date" : "PO Date"}
+                  </Th>
                   <Th>Entity</Th>
                   <Th>Site</Th>
                   <Th sortable col="po_number" sort={sort} onSort={onSort}>PO Number</Th>
@@ -1426,6 +1428,7 @@ function SectionPanel({
                     <MaterialInTableRow
                       key={txn || `idx-${meta.key}-${i}`}
                       row={row}
+                      inwardDate={meta.key === "completed"}
                       isOpen={expanded.has(txn)}
                       onToggle={() => onToggleExpand(txn)}
                       onSend={() => onSendClick(txn)}
@@ -1450,6 +1453,7 @@ function SectionPanel({
                 <MaterialInMobileCard
                   key={txn || `m-${meta.key}-${i}`}
                   row={row}
+                  inwardDate={meta.key === "completed"}
                   isOpen={expanded.has(txn)}
                   onToggle={() => onToggleExpand(txn)}
                   onSend={() => onSendClick(txn)}
@@ -1486,9 +1490,10 @@ function SectionPanel({
 // ── Table Row + Detail ─────────────────────────────────────────────────────────
 
 function MaterialInTableRow({
-  row, isOpen, onToggle, onSend, onInward, canSend, linesState, qcSummaryItem, arrivalsState, receiptState,
+  row, inwardDate, isOpen, onToggle, onSend, onInward, canSend, linesState, qcSummaryItem, arrivalsState, receiptState,
 }: {
   row: PoListItem;
+  inwardDate?: boolean; // Completed: the date shown is the inward date (first box), not the PO date
   isOpen: boolean;
   onToggle: () => void;
   onSend: () => void;
@@ -1511,7 +1516,9 @@ function MaterialInTableRow({
         <td className="px-3 py-2 font-mono text-[12px] text-[var(--aws-link)] whitespace-nowrap">
           {row.transaction_no || "—"}
         </td>
-        <td className="px-3 py-2 whitespace-nowrap">{dayLabel(row.po_date)}</td>
+        <td className="px-3 py-2 whitespace-nowrap" title={inwardDate ? `PO date ${dayLabel(row.po_date)}` : undefined}>
+          {inwardDate ? inwardDayLabel(row.first_received_at) ?? "—" : dayLabel(row.po_date)}
+        </td>
         <td className="px-3 py-2 whitespace-nowrap"><EntityPill entity={row.entity} /></td>
         <td className="px-3 py-2 whitespace-nowrap font-mono text-[12px]" title={row.consignee_address ?? ""}>
           {rowSite(row) || "—"}
@@ -1550,9 +1557,10 @@ function MaterialInTableRow({
 // ── Mobile Card ───────────────────────────────────────────────────────────────
 
 function MaterialInMobileCard({
-  row, isOpen, onToggle, onSend, onInward, canSend, linesState, qcSummaryItem, arrivalsState, receiptState,
+  row, inwardDate, isOpen, onToggle, onSend, onInward, canSend, linesState, qcSummaryItem, arrivalsState, receiptState,
 }: {
   row: PoListItem;
+  inwardDate?: boolean; // Completed: the date shown is the inward date (first box), not the PO date
   isOpen: boolean;
   onToggle: () => void;
   onSend: () => void;
@@ -1591,6 +1599,9 @@ function MaterialInMobileCard({
           <p className="text-[11px] text-[var(--text-muted)] mb-0.5">
             PO: <span className="font-mono text-[var(--text-primary)]">{row.po_number || "—"}</span>
             {" · "}<span className="whitespace-nowrap">{dayLabel(row.po_date)}</span>
+            {inwardDate && row.first_received_at ? (
+              <>{" · "}<span className="whitespace-nowrap">Inward {inwardDayLabel(row.first_received_at)}</span></>
+            ) : null}
           </p>
           {/* Row 3: Vendor */}
           <p className="text-[13px] text-[var(--text-primary)] truncate mb-1" title={row.vendor_supplier_name ?? ""}>

@@ -11,6 +11,7 @@ export interface PoListItem {
   entity: string;
   status?: string | null; // pending | partially received | fully received | extra received
   last_received_at?: string | null; // when the PO's last box was entered; null while none is
+  first_received_at?: string | null; // when its first box was: the inward date; null while none is
   po_number?: string | null;
   po_date?: string | null;
   voucher_type?: string | null;
@@ -351,6 +352,7 @@ export interface ReceiptSummary {
   completed: boolean; // received qty fully matches ordered on weight + count
   status?: string; // pending | partially received | fully received | extra received
   receiving?: ReceivingDetails; // absent from an older backend
+  inward_at?: string | null; // when the first box was entered; null until one is
   total_lines: number;
   lines: ReceiptLine[];
 }
