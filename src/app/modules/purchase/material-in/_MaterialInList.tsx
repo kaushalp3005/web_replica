@@ -35,7 +35,7 @@ import {
 import { SendIntimationModal } from "./_SendIntimationModal";
 import { ALL_SITES, initialChoice, rowSite, seesEverySite, siteChoices, siteSectionLabel, sitesFor } from "./_siteSection";
 import { lastBoxLabel, nextSort, sectionSort } from "./_receiving";
-import { dayLabel } from "./_poSummary";
+import { dayLabel, receivedCount } from "./_poSummary";
 import { PoSummaryCards } from "./_PoSummaryCards";
 
 // ── QC status helpers ─────────────────────────────────────────────────────────
@@ -1636,8 +1636,10 @@ function MaterialInDetailPanel({
   const lines = linesState?.lines ?? [];
 
   return (
-    <div className="grid gap-4 text-[12px] lg:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="space-y-3 min-w-0">
+    // One row on wide screens: the article tables, Summary, Financial Summary.
+    // Narrower: the tables on top, the two cards side by side under them.
+    <div className="grid gap-4 text-[12px] md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_300px_270px]">
+      <div className="space-y-3 min-w-0 md:col-span-2 xl:col-span-1">
       {/* Articles (ordered) + per-article QC status */}
       <div className="space-y-1">
         <div className="text-[11px] uppercase tracking-wide font-bold text-[var(--text-muted)]">
@@ -1755,7 +1757,7 @@ function ReceiptBreakdown({ receiptState }: { receiptState?: ReceiptState }) {
                     {fmtNum(l.received_weight)} / {l.ordered_weight != null ? fmtNum(l.ordered_weight) : "—"}
                   </td>
                   <td className={["px-3 py-1 text-right font-mono tabular-nums whitespace-nowrap", l.count_matched ? "" : "text-[var(--aws-error)] font-semibold"].join(" ")}>
-                    {fmtNum(l.received_count)} / {l.ordered_count != null ? fmtNum(l.ordered_count) : "—"}
+                    {receivedCount(l) != null ? fmtNum(receivedCount(l)) : "—"} / {l.ordered_count != null ? fmtNum(l.ordered_count) : "—"}
                   </td>
                   <td className="px-3 py-1 text-right font-mono tabular-nums whitespace-nowrap text-[var(--text-secondary)]">{fmtNum(l.received_boxes)}</td>
                   <td className="px-3 py-1 whitespace-nowrap">

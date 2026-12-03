@@ -77,3 +77,13 @@ export function receivingSteps(r: ReceivingDetails): { done: string[]; due: stri
     due: steps.filter(([, ok]) => !ok).map(([name]) => name),
   };
 }
+
+/** The received count shown against the PO count in Received vs PO Quantity:
+ *  null (a dash) when no box has a Count typed in and the line is matched on
+ *  weight, since the figure would only be the number of boxes. A line with no
+ *  PO weight is matched on its boxes, so that number shows. */
+export function receivedCount(
+  l: Pick<ReceiptLine, "received_count" | "count_entered" | "ordered_weight">,
+): number | null {
+  return l.count_entered === false && l.ordered_weight != null ? null : l.received_count;
+}

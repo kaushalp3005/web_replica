@@ -1,6 +1,6 @@
 // node src/app/modules/purchase/material-in/_poSummary.test.ts
 import assert from "node:assert/strict";
-import { dayLabel, dayTimeLabel, money, receivingSteps, weights } from "./_poSummary.ts";
+import { dayLabel, dayTimeLabel, money, receivedCount, receivingSteps, weights } from "./_poSummary.ts";
 
 // PO date: a plain day, never shifted by the browser's time zone.
 assert.equal(dayLabel("2026-12-01"), "01 Dec 2026");
@@ -55,3 +55,11 @@ assert.deepEqual(
 );
 
 console.log("poSummary: ok");
+
+// Received count: a dash when no box has a Count typed in (it would only be the
+// number of boxes); a line with no PO weight is matched on its boxes, so they show.
+assert.equal(receivedCount({ received_count: 2, count_entered: false, ordered_weight: 20 }), null);
+assert.equal(receivedCount({ received_count: 90000, count_entered: true, ordered_weight: 200 }), 90000);
+assert.equal(receivedCount({ received_count: 0, count_entered: true, ordered_weight: 200 }), 0);
+assert.equal(receivedCount({ received_count: 8, count_entered: false, ordered_weight: null }), 8);
+assert.equal(receivedCount({ received_count: 2, ordered_weight: 20 }), 2);   // a backend from before count_entered

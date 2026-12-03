@@ -79,8 +79,11 @@ export function PoSummaryCards({
   const m = money(row);
   const w = weights(lines, receipt?.lines);
   const steps = r ? receivingSteps(r) : null;
+  // Two grid cells of the expanded row (_MaterialInList's PoDetail): Summary
+  // (with Approval Info when set), then Financial Summary.
   return (
-    <aside className="space-y-3 min-w-0">
+    <>
+    <div className="space-y-3 min-w-0">
       <Card title="Summary">
         <p className="text-[var(--text-secondary)]">
           {dayLabel(row.po_date)}
@@ -105,6 +108,15 @@ export function PoSummaryCards({
         ) : null}
       </Card>
 
+      {r?.approved_by || r?.approved_at ? (
+        <Card title="Approval Info">
+          <Figure label="Approved By" value={r.approved_by || "—"} />
+          <Figure label="Approved At" value={dayTimeLabel(r.approved_at)} />
+        </Card>
+      ) : null}
+    </div>
+
+    <div className="space-y-3 min-w-0">
       <Card title="Financial Summary">
         <Figure label="PO Value" value={fmtCur(m.value)} />
         <Figure label="Tax" value={fmtCur(m.tax)} />
@@ -117,13 +129,7 @@ export function PoSummaryCards({
         <Figure label="Total Net Weight" value={kg(w.net)} />
         <Figure label="Total Gross Weight" value={kg(w.gross)} />
       </Card>
-
-      {r?.approved_by || r?.approved_at ? (
-        <Card title="Approval Info">
-          <Figure label="Approved By" value={r.approved_by || "—"} />
-          <Figure label="Approved At" value={dayTimeLabel(r.approved_at)} />
-        </Card>
-      ) : null}
-    </aside>
+    </div>
+    </>
   );
 }

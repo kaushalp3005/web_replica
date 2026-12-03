@@ -320,6 +320,7 @@ export interface ReceiptLine {
   received_weight: number;
   ordered_count?: number | null;
   received_count: number;
+  count_entered?: boolean; // false: no box has a Count, received_count is the box total
   received_boxes: number;
   received_gross_weight?: number | null; // null when no box records a gross weight
   weight_matched: boolean;
