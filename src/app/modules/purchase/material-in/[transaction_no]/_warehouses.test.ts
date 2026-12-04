@@ -9,7 +9,8 @@ function check(name: string, got: unknown, want: unknown) {
 
 // The list: canonical names from the site table.
 check("every warehouse, then every cold store", INWARD_WAREHOUSES,
-  ["W202", "A185", "A101", "A68", "F53", "Unazo", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo"]);
+  ["W202", "A185", "A101", "A68", "F53", "Unazo", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo",
+   "PM Cold Storage"]);
 check("the Savla D-34 typo is gone", INWARD_WAREHOUSES.includes("Savla D-34"), false);
 check("Cold Storage is no site to book to", INWARD_WAREHOUSES.includes("Cold Storage"), false);
 
