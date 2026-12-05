@@ -46,7 +46,7 @@ import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 import { apiFetch, readApiErrorMessage } from "@/lib/auth";
 import { rollupByArticle, type ArticleIssue } from "@/lib/scanRollup";
 import { friendlyApiError } from "@/lib/apiErrors";
-import { printedLabel, readScanRefusal, storedMessage, storesRefLabel, type PrintedRef, type StoresRef } from "@/lib/box-scan";
+import { parseBoxQr, printedLabel, readScanRefusal, storedMessage, storesRefLabel, type PrintedRef, type StoresRef } from "@/lib/box-scan";
 import { PrinterIcon } from "@/app/modules/purchase/material-in/[transaction_no]/_SectionEditor";
 import { printJobCardStickers, RmManualPrint } from "./_RmManualPrint";
 
@@ -207,23 +207,20 @@ export function RawMaterialTab({
   useEffect(() => () => { if (toastTimerRef.current != null) window.clearTimeout(toastTimerRef.current); }, []);
 
   // A scan STORES the box against this JC (upsert). RM labels are a bare box id
-  // or JSON {"tx","bi"} — send the bare id. The server checks Stores' record
-  // first, then sfg_box, po_box and the warehouse/cold tables, and fills in the
-  // article + weights (Stores' figures for a box Stores sent).
+  // or JSON {"tx","bi"} — send the box id, and the label's transaction when it
+  // has one. The server checks Stores' record first, then the ERP's own tables
+  // (po_box on that transaction, the PO's copy of an IMS box, sfg_box), then the
+  // other warehouse/cold tables, and fills in the article + weights (Stores'
+  // figures for a box Stores sent).
   const handleScan = useCallback((value: string) => {
     const raw = value.trim();
     if (!raw || inFlightRef.current) return;
     setDupWarn(null); // clear any previous redundant-box warning on a fresh scan
-    let code = raw;
-    try {
-      const j = JSON.parse(raw);
-      if (j && typeof j.bi === "string") code = j.bi.trim();
-    } catch {
-      /* not JSON — a bare box id */
-    }
+    const { code, transaction_no } = parseBoxQr(raw);
     // Optional detail — sent only when filled. The server auto-fills the rest
     // for a known box, or requires `article` for a box it can't resolve.
     const body: Record<string, unknown> = { code };
+    if (transaction_no) body.transaction_no = transaction_no;
     if (article.trim()) body.article = article.trim();
     const nw = Number(netW);
     if (netW.trim() !== "" && Number.isFinite(nw)) body.net_weight = nw;
