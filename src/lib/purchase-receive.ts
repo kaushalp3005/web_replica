@@ -5,6 +5,7 @@
 // SectionUpdate/BoxUpdate). Field names here match those exactly.
 
 import { apiFetch } from "./auth";
+import type { StockTakeSync } from "./stock-take-sync";
 
 // ── GET /{txn} response shape (POHeaderOut → build_po_detail) ──────────────────
 export interface PurchaseBox {
@@ -71,6 +72,8 @@ export interface PurchasePoDetail {
   inward_authority?: string | null;
   warehouse?: string | null;
   lines: PurchaseLine[];
+  // PUT/POST /{txn}/boxes only: what the save posted to Stock Take.
+  stock_take?: StockTakeSync | null;
 }
 
 // ── PUT /{txn}/receive (StoresReceiveRequest) ─────────────────────────────────

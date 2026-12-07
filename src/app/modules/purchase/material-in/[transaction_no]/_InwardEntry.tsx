@@ -11,6 +11,7 @@ import { useUserScope, useHasPermission } from "@/lib/user";
 import { fmtNum, fmtDate } from "@/lib/po";
 import { getPurchasePo, addBoxes, updateBoxes, saveReceive, newClientKey, createOneBox, updateOneBox, deleteOneBox, type PurchasePoDetail, type PurchaseLine, type SavedBox } from "@/lib/purchase-receive";
 import { listArrivals, type ArrivalItem } from "@/lib/qc";
+import { stockTakeNote, type StockTakeSync } from "@/lib/stock-take-sync";
 import { inwardReducer, buildReceiveRequest, buildUpdateSections, buildAddSections, buildAddBoxesPayload, buildSavedDraftUpdates, boxApiFields, postedNewSectionIds, existingKey, type DraftState, type LogisticsField, type InwardAction, type SectionSeed, type PrintResolver } from "./_boxEngine";
 import { LineCard } from "./_LineCard";
 import { purchaseBoxToPrint, type BoxActions, type BoxTarget } from "./_SectionEditor";
@@ -58,6 +59,9 @@ function sectionSeeds(po: PurchasePoDetail, arrivals: ArrivalItem[]): SectionSee
   return seeds;
 }
 
+// What a full save's two box requests (PUT and POST /boxes) report about Stock Take.
+type SaveStockTake = (StockTakeSync | null | undefined)[];
+
 export function InwardEntry({ transactionNo }: { transactionNo: string }): React.JSX.Element {
   const router = useRouter();
   // Permission gates (UX only — server still enforces + applies warehouse scope).
@@ -88,7 +92,7 @@ export function InwardEntry({ transactionNo }: { transactionNo: string }): React
   // The full save in flight, if any. Print during Save (or a double click) waits
   // for it instead of starting a second save that posts the same new sections
   // again — duplicate boxes and stock.
-  const saveRef = useRef<Promise<void> | null>(null);
+  const saveRef = useRef<Promise<SaveStockTake> | null>(null);
   // A user whose access covers one warehouse books every inward there: fill it
   // in once the draft and the user's scope are loaded, unless the PO already
   // has a warehouse saved.
@@ -184,7 +188,7 @@ export function InwardEntry({ transactionNo }: { transactionNo: string }): React
   // sections → create new sections, in order. Any step error aborts the rest.
   // No toast/refresh — reused by both Save and the save-then-print flow.
   // A call while a save is running joins that save instead of starting another.
-  function doFullSave(): Promise<void> {
+  function doFullSave(): Promise<SaveStockTake> {
     if (!saveRef.current) {
       saveRef.current = runFullSave().finally(() => {
         saveRef.current = null;
@@ -193,8 +197,10 @@ export function InwardEntry({ transactionNo }: { transactionNo: string }): React
     return saveRef.current;
   }
 
-  async function runFullSave() {
-    if (!po) return;
+  // Resolves to what the box saves posted to Stock Take (the server does that in
+  // the same requests, after the boxes are stored).
+  async function runFullSave(): Promise<SaveStockTake> {
+    if (!po) return [];
     // Header first — it sets the warehouse the box inserts stamp onto inventory
     // batches. Then update existing boxes + add new sections in parallel (they
     // touch disjoint rows).
@@ -215,6 +221,7 @@ export function InwardEntry({ transactionNo }: { transactionNo: string }): React
     }
     if (updated.status === "rejected") throw updated.reason;
     if (added.status === "rejected") throw added.reason;
+    return [updated.value?.stock_take, added.value?.stock_take];
   }
 
   async function handleSave() {
@@ -222,9 +229,13 @@ export function InwardEntry({ transactionNo }: { transactionNo: string }): React
     setBusy("save");
     setToast(null);
     try {
-      await doFullSave();
+      const stockTake = stockTakeNote(await doFullSave());
       await refresh();
-      setToast({ kind: "ok", text: "Receiving data saved successfully" });
+      // The boxes are saved either way; a Stock Take that wasn't updated shows as an
+      // error so it is noticed, and the next Save posts what is missing.
+      setToast(stockTake
+        ? { kind: stockTake.failed ? "err" : "ok", text: `Receiving data saved successfully. ${stockTake.text}` }
+        : { kind: "ok", text: "Receiving data saved successfully" });
     } catch (e) {
       setToast({ kind: "err", text: e instanceof Error ? e.message : "Failed to save receiving data" });
     } finally {
