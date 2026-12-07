@@ -15,6 +15,8 @@ export interface PurchaseBox {
   gross_weight?: number | null;
   lot_number?: string | null;
   count?: number | null;
+  // The key the page sent with the box when saving it (box save replies only).
+  client_key?: string | null;
 }
 export interface PurchaseSection {
   line_number: number;

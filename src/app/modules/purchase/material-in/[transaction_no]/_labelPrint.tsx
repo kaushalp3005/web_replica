@@ -29,6 +29,7 @@
 
 import QRCode, { type QRCodeToStringOptions } from "qrcode";
 import type { PrintBox } from "./_boxEngine";
+import { mfgExpLine } from "./_labelText";
 
 export interface LabelJob {
   entity: string;
@@ -104,6 +105,8 @@ function renderLabel(job: LabelJob, box: PrintBox, dateStr: string, qrSvg: strin
   // Dynamic parts are pre-escaped; box_number is numeric.
   const metricsA = `Box #${box.box_number} · Lot: ${lotText}`;
   const metricsB = `Net: ${escapeHtml(wt(box.net_weight))} | Gross: ${escapeHtml(wt(box.gross_weight))}`;
+  // The section's MFG / EXP dates (Material In); no line on labels without them.
+  const dates = mfgExpLine(box.mfg_date, box.exp_date);
 
   return (
     `<div class="label">` +
@@ -118,6 +121,7 @@ function renderLabel(job: LabelJob, box: PrintBox, dateStr: string, qrSvg: strin
     `<div class="rule"></div>` +
     `<div class="metrics">${metricsA}</div>` +
     `<div class="metrics">${metricsB}</div>` +
+    (dates ? `<div class="metrics">${escapeHtml(dates)}</div>` : "") +
     `<div class="date">Date: ${escapeHtml(dateStr)}</div>` +
     `</div>` +
     `</div>`

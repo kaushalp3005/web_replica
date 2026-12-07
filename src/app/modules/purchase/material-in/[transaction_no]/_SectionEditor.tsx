@@ -32,6 +32,9 @@ import {
   type NewSection,
   type PrintBox,
   type PrintResolver,
+  type SavedBoxes,
+  draftSectionPrintBoxes,
+  purchaseBoxToPrint,
 } from "./_boxEngine";
 import { printsColdLabels } from "./_warehouses";
 
@@ -109,7 +112,7 @@ export function PrintRangeControl({
 }: {
   minBox: number;
   maxBox: number;
-  resolve: (from?: number, to?: number) => Promise<PrintBox[]>;
+  resolve: (from?: number, to?: number, saved?: SavedBoxes) => Promise<PrintBox[]>;
   onPrint: (resolve: PrintResolver) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -148,8 +151,9 @@ export function PrintRangeControl({
       lo = hi;
       hi = tmp;
     }
-    // Parent saves first, then resolves the range (fetching the just-saved boxes).
-    onPrint(() => resolve(lo, hi));
+    // Parent saves first, then resolves the range (fetching the just-saved boxes,
+    // or, for a new section, taking their ids from what the save stored).
+    onPrint((saved) => resolve(lo, hi, saved));
     setOpen(false);
   }
 
@@ -199,35 +203,6 @@ export function PrintRangeControl({
       ) : null}
     </div>
   );
-}
-
-function draftBoxToPrint(b: DraftBox, line: PurchaseLine): PrintBox {
-  return {
-    box_id: b.box_id ?? null, // a box saved on its own already has its id for the QR
-    box_number: b.box_number,
-    net_weight: b.net_weight,
-    gross_weight: b.gross_weight,
-    lot_number: b.lot_number,
-    count: b.count,
-    line_number: line.line_number,
-    section_number: null,
-    sku_name: line.sku_name ?? line.particulars ?? "",
-  };
-}
-
-// DB box (from the print/list endpoint, or a box just saved on its own) → PrintBox.
-export function purchaseBoxToPrint(b: PurchaseBox, line: PurchaseLine, sectionNumber: number): PrintBox {
-  return {
-    box_id: b.box_id,
-    box_number: b.box_number,
-    net_weight: b.net_weight != null ? String(b.net_weight) : "",
-    gross_weight: b.gross_weight != null ? String(b.gross_weight) : "",
-    lot_number: b.lot_number ?? "",
-    count: b.count != null ? String(b.count) : "",
-    line_number: line.line_number,
-    section_number: sectionNumber,
-    sku_name: line.sku_name ?? line.particulars ?? "",
-  };
 }
 
 export function SectionEditor({
@@ -466,9 +441,11 @@ function ExistingSectionCard({
   const resolvePrint = useCallback(
     async (from?: number, to?: number): Promise<PrintBox[]> => {
       const r = await listSectionBoxesForPrint(transactionNo, line.line_number, section.section_number, { fromBox: from, toBox: to });
-      return r.boxes.map((b) => purchaseBoxToPrint(b, line, section.section_number));
+      // The section's dates as on screen, which the save before this print stored.
+      const dates = { mfg_date: e.manufacturing_date, exp_date: e.expiry_date };
+      return r.boxes.map((b) => purchaseBoxToPrint(b, line, section.section_number, dates));
     },
-    [transactionNo, line, section.section_number],
+    [transactionNo, line, section.section_number, e.manufacturing_date, e.expiry_date],
   );
 
   return (
@@ -672,13 +649,14 @@ function NewSectionCard({
   const genMin = generated && generated.length ? generated[0].box_number : 0;
   const genMax = generated && generated.length ? generated[generated.length - 1].box_number : 0;
 
-  // Draft boxes live client-side — resolve the range locally (no fetch).
-  async function resolveGen(from?: number, to?: number): Promise<PrintBox[]> {
+  // Draft boxes live client-side — resolve the range locally (no fetch). The
+  // save print runs first has stored them: their labels take the ids it made.
+  async function resolveGen(from?: number, to?: number, saved?: SavedBoxes): Promise<PrintBox[]> {
     let bs = generated ?? [];
     if (from != null || to != null) {
       bs = bs.filter((b) => (from == null || b.box_number >= from) && (to == null || b.box_number <= to));
     }
-    return bs.map((b) => draftBoxToPrint(b, line));
+    return draftSectionPrintBoxes(bs, line, { mfg_date: section.mfg_date, exp_date: section.exp_date }, saved);
   }
 
   return (
@@ -730,7 +708,7 @@ function NewSectionCard({
             <span className="text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">Generated Boxes ({total})</span>
             {canPrint || canPrintRange ? (
               <div className="flex items-center gap-1.5">
-                {canPrint ? <PrintAllButton count={total} resolve={() => resolveGen()} onPrint={onPrint} /> : null}
+                {canPrint ? <PrintAllButton count={total} resolve={(saved) => resolveGen(undefined, undefined, saved)} onPrint={onPrint} /> : null}
                 {canPrintRange ? <PrintRangeControl minBox={genMin} maxBox={genMax} resolve={resolveGen} onPrint={onPrint} /> : null}
               </div>
             ) : null}

@@ -1,5 +1,5 @@
 // node "src/app/modules/purchase/material-in/[transaction_no]/_boxEngine.test.ts"
-import { boxApiFields, buildAddBoxesPayload, buildAddSections, buildSavedDraftUpdates, initDraft, inwardReducer, postedNewSectionIds } from "./_boxEngine.ts";
+import { boxApiFields, buildAddBoxesPayload, buildAddSections, buildSavedDraftUpdates, draftSectionPrintBoxes, initDraft, inwardReducer, postedNewSectionIds, savedBoxesByKey } from "./_boxEngine.ts";
 import type { PurchaseLine, PurchasePoDetail } from "@/lib/purchase-receive";
 
 let failures = 0;
@@ -133,6 +133,40 @@ check("forgetExistingBox drops only that box", Object.keys(inwardReducer(ex, { t
 // The API fields of one box.
 check("box fields for the API", boxApiFields({ gross_weight: "10", net_weight: "9.5", lot_number: "", count: "4" }),
   { net_weight: 9.5, gross_weight: 10, lot_number: null, count: 4 });
+
+// Print on a new section saves first, then prints: the labels take the box ids
+// the save just made, found in its reply by the key each box was sent with.
+{
+  const line = { line_number: 1, sku_name: "Fardh Dates" } as unknown as PurchaseLine;
+  const drafts = [1, 2, 3].map((n) => ({
+    box_number: n, gross_weight: "10.5", net_weight: "10", lot_number: "30638", count: "", key: `sec-a:${n}`, box_id: null,
+  }));
+  const reply = {
+    transaction_no: "TR-1",
+    lines: [{ line_number: 1, sections: [{
+      line_number: 1, section_number: 4, manufacturing_date: "2026-12-01", expiry_date: "2027-06-01",
+      boxes: [
+        { box_id: "B-1", box_number: 1, net_weight: 10, gross_weight: 10.5, lot_number: "30638", client_key: "sec-a:1" },
+        { box_id: "B-2", box_number: 2, net_weight: 10, gross_weight: 10.5, lot_number: "30638", client_key: "sec-a:2" },
+        { box_id: "OLD", box_number: 9, net_weight: 5, gross_weight: 5.5, lot_number: "", client_key: null },
+      ],
+    }] }],
+  } as unknown as PurchasePoDetail;
+  const draftDates = { mfg_date: "2026-11-30", exp_date: "" };
+  const saved = savedBoxesByKey(null, reply);
+  check("only boxes with a key are indexed", [...saved.keys()], ["sec-a:1", "sec-a:2"]);
+
+  const labels = draftSectionPrintBoxes(drafts, line, draftDates, saved);
+  check("saved boxes print with their new ids", labels.map((b) => b.box_id), ["B-1", "B-2", null]);
+  check("saved boxes print in their saved section", labels.map((b) => b.section_number), [4, 4, null]);
+  check("saved boxes print their section's saved dates", [labels[0].mfg_date, labels[0].exp_date], ["2026-12-01", "2027-06-01"]);
+  check("a box the save did not store keeps the draft's dates", [labels[2].mfg_date, labels[2].exp_date], ["2026-11-30", ""]);
+  check("weights come through as label text", [labels[0].net_weight, labels[0].gross_weight], ["10", "10.5"]);
+  check("without a save, draft boxes print as drafts", draftSectionPrintBoxes(drafts, line, draftDates).map((b) => b.box_id), [null, null, null]);
+
+  const alone = [{ ...drafts[0], key: "sec-b:1", box_id: "B-7" }];
+  check("a box saved on its own keeps its id", draftSectionPrintBoxes(alone, line, draftDates, saved).map((b) => b.box_id), ["B-7"]);
+}
 
 if (failures) {
   console.error(`${failures} check(s) failed`);

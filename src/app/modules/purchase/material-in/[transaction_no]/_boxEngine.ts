@@ -65,12 +65,28 @@ export interface PrintBox {
   line_number: number;
   section_number: number | null;
   sku_name: string;
+  // The section's MFG / EXP dates, for Material In labels. Labels from other
+  // modules leave them out and print no Mfg / Exp line.
+  mfg_date?: string;
+  exp_date?: string;
 }
+
+// A section's MFG / EXP dates as entered (yyyy-mm-dd), "" when not set.
+export interface SectionDates {
+  mfg_date: string;
+  exp_date: string;
+}
+
+// The boxes a save stored, by the client key each was sent with. Print saves
+// first; a new section's labels take their box ids from here, since the draft
+// only learns them when the page reloads.
+export type SavedBoxes = Map<string, { box: PurchaseBox; section_number: number; dates: SectionDates }>;
 
 // Print handlers save first, then resolve the box set — so labels reflect the
 // just-persisted boxes (real box_id in the QR). The parent runs the full save
-// before calling the resolver.
-export type PrintResolver = () => Promise<PrintBox[]>;
+// before calling the resolver and hands it what that save stored. Resolvers
+// that fetch their boxes after the save (or print without one) ignore it.
+export type PrintResolver = (saved?: SavedBoxes) => Promise<PrintBox[]>;
 export interface NewSection {
   id: string;
   // Sent as client_key with the section's POST, so a retry can't add it twice.
@@ -721,4 +737,72 @@ export function buildAddBoxesPayload(
       client_key: b.key,
     })),
   };
+}
+
+// ── Labels ────────────────────────────────────────────────────────────────────
+
+// The boxes the save's replies hold (each reply is the whole PO), by client key.
+// Boxes saved without a key (older or copied ones) aren't indexed.
+export function savedBoxesByKey(...replies: (PurchasePoDetail | null | undefined)[]): SavedBoxes {
+  const out: SavedBoxes = new Map();
+  for (const po of replies) {
+    for (const line of po?.lines ?? []) {
+      for (const sec of line.sections ?? []) {
+        const dates = { mfg_date: sec.manufacturing_date ?? "", exp_date: sec.expiry_date ?? "" };
+        for (const box of sec.boxes ?? []) {
+          if (box.client_key) out.set(box.client_key, { box, section_number: sec.section_number, dates });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// The dates a saved section carries on the loaded PO.
+export function sectionDates(po: PurchasePoDetail | null, lineNumber: number, sectionNumber: number): SectionDates {
+  const sec = po?.lines.find((l) => l.line_number === lineNumber)?.sections.find((s) => s.section_number === sectionNumber);
+  return { mfg_date: sec?.manufacturing_date ?? "", exp_date: sec?.expiry_date ?? "" };
+}
+
+// A saved box (from the print endpoint, a one-box save or a save's reply) → label.
+export function purchaseBoxToPrint(b: PurchaseBox, line: PurchaseLine, sectionNumber: number, dates: SectionDates): PrintBox {
+  return {
+    box_id: b.box_id,
+    box_number: b.box_number,
+    net_weight: b.net_weight != null ? String(b.net_weight) : "",
+    gross_weight: b.gross_weight != null ? String(b.gross_weight) : "",
+    lot_number: b.lot_number ?? "",
+    count: b.count != null ? String(b.count) : "",
+    line_number: line.line_number,
+    section_number: sectionNumber,
+    sku_name: line.sku_name ?? line.particulars ?? "",
+    ...dates,
+  };
+}
+
+// A draft box → label. A box saved on its own already has its id for the QR;
+// any other has none, and its label says so.
+function draftBoxToPrint(b: DraftBox, line: PurchaseLine, dates: SectionDates): PrintBox {
+  return {
+    box_id: b.box_id ?? null,
+    box_number: b.box_number,
+    net_weight: b.net_weight,
+    gross_weight: b.gross_weight,
+    lot_number: b.lot_number,
+    count: b.count,
+    line_number: line.line_number,
+    section_number: null,
+    sku_name: line.sku_name ?? line.particulars ?? "",
+    ...dates,
+  };
+}
+
+// A new section's boxes as labels, after the save that print runs first: each
+// box that save stored prints as stored (its new id, section and dates); a box
+// it didn't store prints from the draft.
+export function draftSectionPrintBoxes(boxes: DraftBox[], line: PurchaseLine, dates: SectionDates, saved?: SavedBoxes): PrintBox[] {
+  return boxes.map((b) => {
+    const s = b.box_id ? undefined : saved?.get(b.key);
+    return s ? purchaseBoxToPrint(s.box, line, s.section_number, s.dates) : draftBoxToPrint(b, line, dates);
+  });
 }
