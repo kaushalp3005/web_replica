@@ -955,6 +955,19 @@ export default function SoCreationPage() {
             Pending orders
           </button>
           ) : null}
+          {canExportSO ? (
+          <button
+            type="button"
+            onClick={() => router.push("/modules/production/so-creation/demand")}
+            className="h-8 px-3 text-[12px] rounded-[2px] border border-[var(--aws-border-strong)] bg-white text-[var(--text-primary)] hover:border-[var(--aws-navy)] inline-flex items-center gap-1.5"
+            title="Open Demand: the RM the pending SOs need, against Stock Take and open POs, and what is left to order"
+          >
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M3 7l9-4 9 4-9 4-9-4z" /><path d="M3 12l9 4 9-4" /><path d="M3 17l9 4 9-4" />
+            </svg>
+            Demand
+          </button>
+          ) : null}
           <EntitySelector value={company} onChange={onEntityChange} />
           {canCreatePlan ? (
           <button
