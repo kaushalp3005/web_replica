@@ -1,5 +1,5 @@
 // node "src/app/modules/production/so-creation/demand/_view.test.ts"
-import { fgMatches, fmtKg, fmtScore, materialMatches } from "./_view.ts";
+import { fgMatches, fmtKg, fmtScore, materialMatches, materialTotals } from "./_view.ts";
 import type { DemandFg, DemandMaterial } from "@/lib/demand";
 
 let failures = 0;
@@ -44,6 +44,14 @@ check("a material matches a Stock Take name it took", materialMatches(mat, byId,
 check("a material matches its PO number", materialMatches(mat, byId, "00100"), true);
 check("a material matches an SO of an FG needing it", materialMatches(mat, byId, "acme"), true);
 check("a material does not match other text", materialMatches(mat, byId, "raisin"), false);
+
+const short = { ...mat, key: "b", needed_kg: 80, in_stock_kg: 0, on_order_kg: 30, to_order_kg: 50 };
+const spare = { ...mat, key: "c", needed_kg: 20, in_stock_kg: 50, on_order_kg: 0, to_order_kg: 0 };
+check("totals add each column of the rows shown", materialTotals([short, spare]),
+  { rows: 2, toOrderRows: 1, needed_kg: 100, in_stock_kg: 50, on_order_kg: 30, to_order_kg: 50 });
+check("totals of no rows are zero", materialTotals([]),
+  { rows: 0, toOrderRows: 0, needed_kg: 0, in_stock_kg: 0, on_order_kg: 0, to_order_kg: 0 });
+check("totals do not drift on decimals", materialTotals([{ ...short, to_order_kg: 0.1 }, { ...short, to_order_kg: 0.2 }]).to_order_kg, 0.3);
 
 if (failures) { console.error(`${failures} failed`); process.exit(1); }
 console.log("demand view: all checks passed");

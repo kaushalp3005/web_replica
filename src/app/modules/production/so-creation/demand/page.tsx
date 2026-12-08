@@ -15,6 +15,7 @@ import { useRouter } from "next/navigation";
 import { useRequireAuth, useRequireModuleAccess } from "@/lib/user";
 import { friendlyApiError } from "@/lib/apiErrors";
 import {
+  downloadDemand,
   fetchDemand,
   type DemandFg,
   type DemandMaterial,
@@ -24,7 +25,9 @@ import {
   type StockMatch,
 } from "@/lib/demand";
 import { SoChrome } from "../_chrome";
-import { NOT_COSTED, SFG_LABEL, STATUS_LABEL, fgMatches, fmtKg, fmtScore, materialMatches } from "./_view";
+import {
+  NOT_COSTED, SFG_LABEL, STATUS_LABEL, fgMatches, fmtKg, fmtScore, materialMatches, materialTotals,
+} from "./_view";
 
 type Tab = "materials" | "fgs" | "not_costed";
 
@@ -54,6 +57,20 @@ export default function DemandPage() {
   const data = result.data;
   const loading = result.key !== fetchKey;
   const error = result.key === fetchKey ? result.error : null;
+
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const onDownload = async () => {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      await downloadDemand(company, soType);
+    } catch (e) {
+      setDownloadError(friendlyApiError(e));
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const [tab, setTab] = useState<Tab>("materials");
   const [search, setSearch] = useState("");
@@ -107,12 +124,17 @@ export default function DemandPage() {
             className="h-8 px-3 text-[12px] rounded-[2px] border border-[var(--aws-border-strong)] bg-white text-[var(--text-primary)] hover:border-[var(--aws-navy)] disabled:opacity-50">
             {loading ? "Loading…" : "Refresh"}
           </button>
+          <button type="button" onClick={onDownload} disabled={downloading || !data}
+            title="Excel for the company and SO type picked here: RM to order with a total, RM by FG, and the FG articles not costed"
+            className="h-8 px-3 text-[12px] rounded-[2px] font-semibold border bg-[var(--aws-orange)] border-[var(--aws-orange-active)] hover:bg-[var(--aws-orange-hover)] text-white disabled:opacity-50">
+            {downloading ? "Preparing…" : "Download Excel"}
+          </button>
         </div>
       </div>
 
-      {error ? (
+      {error || downloadError ? (
         <div role="alert" className="mb-4 px-3 py-2 text-[12px] rounded-sm border border-[#f5c2c7] bg-[#f8d7da] text-[#842029]">
-          {error}
+          {error ?? `Download failed: ${downloadError}`}
         </div>
       ) : null}
       {data?.notes.length ? (
@@ -134,8 +156,8 @@ export default function DemandPage() {
               sub={s.not_costed
                 ? `${s.not_costed} article${s.not_costed === 1 ? "" : "s"} (${fmtKg(s.not_costed_kg)}) not costed`
                 : "all costed"} />
-            <Stat label="RM to order" value={`${s.materials_to_order.toLocaleString("en-IN")} of ${s.materials.toLocaleString("en-IN")}`}
-              sub="materials short after stock and open POs" />
+            <Stat label="RM to order" value={s.to_order_kg > 0 ? fmtKg(s.to_order_kg) : "Nothing"}
+              sub={`${s.materials_to_order.toLocaleString("en-IN")} of ${s.materials.toLocaleString("en-IN")} materials short after stock and open POs`} />
           </div>
           <p className="mb-4 text-[11px] text-[var(--text-secondary)]">
             In stock = Stock Take Fresh Stock, every warehouse and floor. On order = open POs (pending or partly
@@ -165,7 +187,7 @@ export default function DemandPage() {
           </div>
 
           {tab === "materials" ? (
-            <MaterialsTable rows={materials} fgById={fgById} open={open} toggle={toggle} />
+            <MaterialsTable rows={materials} fgById={fgById} open={open} toggle={toggle} searching={!!query} />
           ) : (
             <FgTable rows={tab === "fgs" ? fgs : notCosted} open={open} toggle={toggle} prefix={tab}
               empty={tab === "fgs" ? "No FG articles match." : "Every pending FG article could be costed."} />
@@ -180,9 +202,11 @@ function Chevron({ open }: { open: boolean }) {
   return <span aria-hidden className="inline-block w-3 text-[10px] text-[var(--text-secondary)]">{open ? "▼" : "▶"}</span>;
 }
 
-function MaterialsTable({ rows, fgById, open, toggle }: {
+function MaterialsTable({ rows, fgById, open, toggle, searching }: {
   rows: DemandMaterial[]; fgById: Map<number, DemandFg>; open: Set<string>; toggle: (k: string) => void;
+  searching: boolean;
 }) {
+  const t = materialTotals(rows);
   return (
     <div className="overflow-x-auto bg-white border border-[var(--aws-border)] rounded-md">
       <table className="w-full text-[12px] border-collapse">
@@ -227,6 +251,24 @@ function MaterialsTable({ rows, fgById, open, toggle }: {
             );
           })}
         </tbody>
+        {rows.length ? (
+          <tfoot>
+            <tr className="bg-[#f2f3f3] font-semibold">
+              <td className={`${TD} text-[var(--text-primary)]`}>
+                {searching ? "Total of the rows shown" : "Total"} · {t.rows.toLocaleString("en-IN")} RM, {t.toOrderRows.toLocaleString("en-IN")} to order
+              </td>
+              <td className={NUM}>{fmtKg(t.needed_kg)}</td>
+              <td className={NUM}>{fmtKg(t.in_stock_kg)}</td>
+              <td className={NUM}>{fmtKg(t.on_order_kg)}</td>
+              <td className={`${NUM} ${t.to_order_kg > 0 ? "text-[var(--aws-error)]" : "text-[var(--text-success)]"}`}>
+                {t.to_order_kg > 0 ? fmtKg(t.to_order_kg) : "Enough"}
+              </td>
+              <td className={`${TD} text-[11px] font-normal text-[var(--text-secondary)]`}>
+                To order adds each RM&apos;s own shortfall; spare stock of one RM does not cover another.
+              </td>
+            </tr>
+          </tfoot>
+        ) : null}
       </table>
     </div>
   );

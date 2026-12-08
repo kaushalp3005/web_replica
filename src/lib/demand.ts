@@ -91,6 +91,11 @@ export interface DemandResponse {
     not_costed_kg: number;
     materials: number;
     materials_to_order: number;
+    /** kg over every RM row; to_order_kg adds the rows' own figures. */
+    needed_kg: number;
+    in_stock_kg: number;
+    on_order_kg: number;
+    to_order_kg: number;
     sfg_map: boolean;
   };
   materials: DemandMaterial[];
@@ -102,4 +107,27 @@ export async function fetchDemand(company: string, soType: SoType, signal?: Abor
   const res = await apiFetch(`/api/v1/so/demand?${q}`, { signal });
   if (!res.ok) throw new Error(await readApiErrorMessage(res, `Demand HTTP ${res.status}`));
   return (await res.json()) as DemandResponse;
+}
+
+/** The page as Excel (GET /api/v1/so/demand/export): RM to order with a total
+ *  row, RM by FG, and the FG articles left out of the total. Fetched through
+ *  apiFetch because the endpoint needs the bearer token. Returns the RM rows. */
+export async function downloadDemand(company: string, soType: SoType): Promise<number> {
+  const q = new URLSearchParams({ company, so_type: soType });
+  const res = await apiFetch(`/api/v1/so/demand/export?${q}`);
+  if (!res.ok) throw new Error(await readApiErrorMessage(res, `Demand export HTTP ${res.status}`));
+  const rows = Number(res.headers.get("X-Total-Rows") ?? 0);
+  const blob = await res.blob();
+  const cd = res.headers.get("Content-Disposition") ?? "";
+  const name = /filename="([^"]+)"/.exec(cd)?.[1] ?? "RM to order.xlsx";
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // Revoked on the next tick: revoking synchronously can cancel the download.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return rows;
 }

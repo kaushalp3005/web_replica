@@ -53,3 +53,27 @@ export function materialMatches(m: DemandMaterial, fgById: Map<number, DemandFg>
     return f ? fgMatches(f, q) : has(q, x.name);
   });
 }
+
+export interface MaterialTotals {
+  rows: number;
+  toOrderRows: number;
+  needed_kg: number;
+  in_stock_kg: number;
+  on_order_kg: number;
+  to_order_kg: number;
+}
+
+/** The By material table's total row: each kg column added over the rows shown.
+ *  To order adds the rows' own figures, so one RM's spare stock never lowers another's. */
+export function materialTotals(rows: DemandMaterial[]): MaterialTotals {
+  const sum = (pick: (m: DemandMaterial) => number) =>
+    Math.round(rows.reduce((t, m) => t + pick(m), 0) * 1000) / 1000;
+  return {
+    rows: rows.length,
+    toOrderRows: rows.filter((m) => m.to_order_kg > 0).length,
+    needed_kg: sum((m) => m.needed_kg),
+    in_stock_kg: sum((m) => m.in_stock_kg),
+    on_order_kg: sum((m) => m.on_order_kg),
+    to_order_kg: sum((m) => m.to_order_kg),
+  };
+}
