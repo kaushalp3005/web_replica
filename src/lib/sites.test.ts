@@ -99,10 +99,13 @@ check("Savla Bond's spellings stay out of Savla D-39",
   siteAliases("Savla D-39").map(siteKey).includes("SAVLABOND"), false);
 
 // ── lists ──
-check("warehouse sites", WAREHOUSE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo"]);
+check("warehouse sites", WAREHOUSE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur"]);
 check("cold sites", COLD_SITES, ["Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold Storage"]);
-check("to sites", TO_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold Storage"]);
-check("grantable codes", GRANTABLE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "Rishi", "D-39", "D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold"]);
+check("to sites", TO_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold Storage"]);
+check("grantable codes", GRANTABLE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Rishi", "D-39", "D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold"]);
+// CFPL Jaipur (2026-12-10): a warehouse, granted as "CFPL Jaipur".
+check("CFPL Jaipur spellings", ["CFPL Jaipur", "Jaipur", "cfpl-jaipur"].map(canonicalSite), ["CFPL Jaipur", "CFPL Jaipur", "CFPL Jaipur"]);
+check("CFPL Jaipur is a warehouse", [isColdSite("CFPL Jaipur"), sameSite("Jaipur", "CFPL Jaipur")], [false, true]);
 // PM Cold Storage (2026-12-04): granted as "PM Cold", the code its Stock Take rows carry.
 check("PM Cold spellings", ["PM Cold Storage", "PM Cold", "pm-cold"].map(canonicalSite), ["PM Cold Storage", "PM Cold Storage", "PM Cold Storage"]);
 check("PM Cold Storage is a CFPL cold store", [isColdSite("PM Cold"), coldCompany("PM Cold Storage"), sameSite("PM Cold Storage", "Cold Storage")], [true, "cfpl", false]);

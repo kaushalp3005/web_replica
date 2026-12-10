@@ -352,9 +352,10 @@ export const ENTITY_OPTIONS: { value: string; label: string }[] = [
 // Every warehouse, then every cold store, by canonical name (the shared site table,
 // lib/sites): the sites purchase's walk-in intimation offers as its Warehouse, the
 // same ones the inward form books to ("Savla D-39", Savla Bond — a store of its own
-// — and Eskimo included). Production floors are only defined for the two production
-// sites (W202, A185); the remaining sites are warehouse/cold-storage with no
-// shop-floor breakdown, so floorsAvailable() returns [] for them.
+// — and Eskimo included). Floors are only defined for the production sites (W202,
+// A185, and CFPL Jaipur's single "Production" floor); the remaining sites are
+// warehouse/cold-storage with no shop-floor breakdown, so floorsAvailable()
+// returns [] for them.
 export const WAREHOUSE_OPTIONS: { value: string; label: string }[] =
   [...WAREHOUSE_SITES, ...COLD_SITES].map((site) => ({ value: site, label: site }));
 
@@ -385,12 +386,23 @@ export const FLOORS_BY_WAREHOUSE: Record<string, string[]> = {
     // so were grantable to nobody. Named as the warehouse team named them.
     "A185 Stores", "A185 Stores Rack", "A185 Cold",
   ],
+  // Added 2026-12-10: the CFPL Jaipur unit, one floor. Keyed the way the backend
+  // (stock_take/floors.py) keys it: the grant code "CFPL Jaipur" upper-cased, with
+  // '-' dropped. floorsAvailable() looks codes up the same way.
+  "CFPL JAIPUR": ["Production"],
 };
+
+/** A warehouse code as FLOORS_BY_WAREHOUSE keys it: upper case, '-' dropped
+ *  ("W-202" -> "W202", "CFPL Jaipur" -> "CFPL JAIPUR"), like the backend's
+ *  normalise_warehouse. */
+export function floorKey(warehouse: string): string {
+  return warehouse.trim().toUpperCase().replace(/-/g, "");
+}
 
 export function floorsAvailable(selectedWarehouses: string[]): string[] {
   const out: string[] = [];
   for (const wh of selectedWarehouses) {
-    for (const f of FLOORS_BY_WAREHOUSE[wh] ?? []) {
+    for (const f of FLOORS_BY_WAREHOUSE[floorKey(wh)] ?? []) {
       if (!out.includes(f)) out.push(f);
     }
   }
