@@ -604,7 +604,11 @@ function StockAdjustScreen() {
                 <table className="w-full text-[13px] border-collapse">
                   <thead>
                     <tr className="bg-[#fafafa]">
-                      {["Item", "Type", "Group", "Stock type", "Counted (kg)", "Adjusted (kg)", viewingPast ? "Stock (kg)" : "Current (kg)", "Action"].map((h) => (
+                      {/* Counted and Adjusted are hidden (asked for on 10 Dec 2026): a
+                          negative Adjusted read as an error when it only means more
+                          went out than came in since the count. Current is the
+                          stock; its "N entries" link opens the postings behind it. */}
+                      {["Item", "Type", "Group", "Stock type", viewingPast ? "Stock (kg)" : "Current (kg)", "Action"].map((h) => (
                         <th key={h} scope="col"
                             className="border border-[var(--aws-border)] px-3 py-2 font-semibold text-[var(--text-primary)] whitespace-nowrap text-center">
                           {h}
@@ -614,10 +618,10 @@ function StockAdjustScreen() {
                   </thead>
                   <tbody>
                     {loading && (
-                      <tr><td colSpan={8} className="px-3 py-8 text-center text-[var(--text-secondary)]">Loading…</td></tr>
+                      <tr><td colSpan={6} className="px-3 py-8 text-center text-[var(--text-secondary)]">Loading…</td></tr>
                     )}
                     {!loading && rows.length === 0 && (
-                      <tr><td colSpan={8} className="px-3 py-8 text-center text-[var(--text-secondary)]">
+                      <tr><td colSpan={6} className="px-3 py-8 text-center text-[var(--text-secondary)]">
                         {!warehouse || !location ? "Choose a warehouse and floor to see its stock."
                           : viewingPast ? `No stock on record here${search ? ` matching “${search}”` : ""} on or before ${formatDate(asOf)}.`
                           : focused ? `${focusItem} has no stock at ${warehouse} · ${floorLabel(location, scope.floor_labels)}. Pick another floor, or use “+ New article” to record it here.`
@@ -639,23 +643,20 @@ function StockAdjustScreen() {
                             {it.stock_type}
                           </span>
                         </td>
-                        <td className="border border-[var(--aws-border)] px-3 py-2 text-center tabular-nums text-[var(--text-secondary)]">{formatNumber(it.counted_weight)}</td>
-                        <td className={`border border-[var(--aws-border)] px-3 py-2 text-center tabular-nums ${it.net_adjustment_kg > 0 ? "text-[#1d7324]" : it.net_adjustment_kg < 0 ? "text-[#a8500a]" : "text-[var(--text-muted)]"}`}>
-                          {it.transaction_count > 0 ? (
+                        <td className="border border-[var(--aws-border)] px-3 py-2 text-center tabular-nums">
+                          <div className="font-medium">{formatNumber(it.total_weight)}</div>
+                          {it.transaction_count > 0 && (
                             // Netting collapses N postings into one figure. The count
                             // makes that visible and the row expands to the detail.
                             <button onClick={() => toggleExpand(it)}
                                     aria-expanded={expanded === rowKey(it)}
-                                    className="inline-flex items-center gap-1 hover:underline">
+                                    title="Show the entries posted on this line"
+                                    className="inline-flex items-center gap-1 text-[11px] text-[var(--text-secondary)] hover:underline">
                               <span aria-hidden>{expanded === rowKey(it) ? "▾" : "▸"}</span>
-                              {`${it.net_adjustment_kg > 0 ? "+" : ""}${formatNumber(it.net_adjustment_kg)}`}
-                              <span className="text-[10px] text-[var(--text-muted)]">
-                                ({it.transaction_count} {it.transaction_count === 1 ? "entry" : "entries"})
-                              </span>
+                              {it.transaction_count} {it.transaction_count === 1 ? "entry" : "entries"}
                             </button>
-                          ) : "—"}
+                          )}
                         </td>
-                        <td className="border border-[var(--aws-border)] px-3 py-2 text-center tabular-nums font-medium">{formatNumber(it.total_weight)}</td>
                         <td className="border border-[var(--aws-border)] px-3 py-2">
                           <div className="flex gap-1 justify-center">
                             {!viewingPast && (
@@ -693,7 +694,7 @@ function StockAdjustScreen() {
 
                       {expanded === rowKey(it) && (
                         <tr className="border-b border-[var(--aws-border)] bg-[#fbfbfb]">
-                          <td colSpan={8} className="px-3 py-3">
+                          <td colSpan={6} className="px-3 py-3">
                             {txnBusy === rowKey(it) ? (
                               <p className="text-[12px] text-[var(--text-secondary)]">Loading entries…</p>
                             ) : (txns[rowKey(it)] ?? []).length === 0 ? (

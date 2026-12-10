@@ -47,8 +47,10 @@ const COLUMNS: { key: SortKey | null; label: string; numeric?: boolean }[] = [
   { key: "category", label: "Group" },
   { key: null, label: "Stock type" },
   { key: "totalQuantity", label: "Qty", numeric: true },
-  { key: null, label: "Counted (kg)", numeric: true },
-  { key: null, label: "Adjusted (kg)", numeric: true },
+  // Counted (kg) and Adjusted (kg) are hidden (asked for on 10 Dec 2026): a
+  // negative Adjusted read as an error when it only means more went out than
+  // came in since the count. The row arrow opens Adjust stock, where the line
+  // expands to the entries behind Current.
   { key: "totalWeight", label: "Current (kg)", numeric: true },
   { key: "entryCount", label: "Entries", numeric: true },
   // Most stock here was last counted weeks ago, so the age of a figure is part
@@ -424,16 +426,10 @@ export default function StockTakeLandingPage() {
 
             {/* Totals. Rendered before the table so the headline numbers survive a
                 filter change without the table jumping under the cursor. */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
               {[
                 { label: "Items", value: totals ? formatNumber(totals.items, 0) : "—" },
-                { label: "Counted (kg)", value: totals ? formatNumber(totals.counted_weight) : "—" },
-                {
-                  label: "Adjustments (kg)",
-                  value: totals
-                    ? `${totals.net_adjustment_kg > 0 ? "+" : ""}${formatNumber(totals.net_adjustment_kg)}`
-                    : "—",
-                },
+                // Counted (kg) and Adjustments (kg) tiles hidden with the columns.
                 { label: viewingPast ? "Stock on that day (kg)" : "Current stock (kg)", value: totals ? formatNumber(totals.total_weight) : "—" },
                 // Already counted inside Current stock — off grade is a separate
                 // line per article, not a deduction — so it is shown as a share
@@ -581,13 +577,6 @@ export default function StockTakeLandingPage() {
                           </span>
                         </td>
                         <td className="border border-[var(--aws-border)] px-3 py-2 text-center tabular-nums">{formatNumber(it.total_quantity, 0)}</td>
-                        <td className="border border-[var(--aws-border)] px-3 py-2 text-center tabular-nums text-[var(--text-secondary)]">{formatNumber(it.counted_weight)}</td>
-                        <td className={`border border-[var(--aws-border)] px-3 py-2 text-center tabular-nums ${it.net_adjustment_kg > 0 ? "text-[#1d7324]" : it.net_adjustment_kg < 0 ? "text-[#a8500a]" : "text-[var(--text-muted)]"}`}>
-                          {it.net_adjustment_kg === 0 ? "—" : `${it.net_adjustment_kg > 0 ? "+" : ""}${formatNumber(it.net_adjustment_kg)}`}
-                          {it.transaction_count > 0 && (
-                            <span className="ml-1 text-[10px] text-[var(--text-muted)]">({it.transaction_count})</span>
-                          )}
-                        </td>
                         <td className="border border-[var(--aws-border)] px-3 py-2 text-center tabular-nums font-medium">{formatNumber(it.total_weight)}</td>
                         <td className="border border-[var(--aws-border)] px-3 py-2 text-center tabular-nums text-[var(--text-secondary)]">
                           {it.entry_count === 0
@@ -657,25 +646,17 @@ export default function StockTakeLandingPage() {
                     )}
                   </div>
 
-                  <dl className="mt-3 grid grid-cols-3 gap-2 text-[12px]">
-                    <div>
-                      <dt className="text-[var(--text-muted)]">Counted</dt>
-                      <dd className="tabular-nums text-[var(--text-secondary)]">{formatNumber(it.counted_weight)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[var(--text-muted)]">Adjusted</dt>
-                      <dd className={`tabular-nums ${it.net_adjustment_kg > 0 ? "text-[#1d7324]" : it.net_adjustment_kg < 0 ? "text-[#a8500a]" : "text-[var(--text-muted)]"}`}>
-                        {it.net_adjustment_kg === 0
-                          ? "—"
-                          : `${it.net_adjustment_kg > 0 ? "+" : ""}${formatNumber(it.net_adjustment_kg)}`}
-                        {it.transaction_count > 0 && (
-                          <span className="ml-1 text-[10px] text-[var(--text-muted)]">({it.transaction_count})</span>
-                        )}
-                      </dd>
-                    </div>
+                  <dl className="mt-3 grid grid-cols-1 gap-2 text-[12px]">
                     <div>
                       <dt className="text-[var(--text-muted)]">{viewingPast ? "Stock" : "Current"}</dt>
-                      <dd className="tabular-nums font-medium text-[var(--text-primary)]">{formatNumber(it.total_weight)}</dd>
+                      <dd className="tabular-nums font-medium text-[var(--text-primary)]">
+                        {formatNumber(it.total_weight)}
+                        {it.transaction_count > 0 && (
+                          <span className="ml-2 text-[10px] font-normal text-[var(--text-muted)]">
+                            {it.transaction_count} {it.transaction_count === 1 ? "entry" : "entries"}
+                          </span>
+                        )}
+                      </dd>
                     </div>
                   </dl>
                   {/* Full width under the figures: on a phone the age of the count
