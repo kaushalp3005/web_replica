@@ -26,7 +26,7 @@ import {
 } from "@/lib/demand";
 import { SoChrome } from "../_chrome";
 import {
-  NOT_COSTED, SFG_LABEL, STATUS_LABEL, fgMatches, fmtKg, fmtScore, materialMatches, materialTotals,
+  NOT_COSTED, SFG_LABEL, STATUS_LABEL, fgMatches, filterMaterials, fmtKg, fmtScore, materialTotals,
 } from "./_view";
 
 type Tab = "materials" | "fgs" | "not_costed";
@@ -100,7 +100,7 @@ export default function DemandPage() {
 
   const fgById = useMemo(() => new Map((data?.fgs ?? []).map((f) => [f.id, f])), [data]);
   const materials = useMemo(
-    () => (data?.materials ?? []).filter((m) => materialMatches(m, fgById, query)), [data, fgById, query]);
+    () => filterMaterials(data?.materials ?? [], fgById, query), [data, fgById, query]);
   const fgs = useMemo(() => (data?.fgs ?? []).filter((f) => fgMatches(f, query)), [data, query]);
   const notCosted = useMemo(() => fgs.filter((f) => NOT_COSTED.has(f.status)), [fgs]);
   const s = data?.summary;

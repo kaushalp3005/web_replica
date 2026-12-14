@@ -35,23 +35,41 @@ export const SFG_LABEL: Record<SfgStatus, string> = {
 const has = (q: string, ...texts: (string | null | undefined)[]) =>
   texts.some((t) => (t ?? "").toLowerCase().includes(q));
 
+/** Does the FG itself match: its name, SFG, SO numbers or customers (not its RM)? */
+function fgOwnMatches(f: DemandFg, q: string): boolean {
+  return has(q, f.name, f.company, f.sfg.name)
+    || f.so_lines.some((l) => has(q, l.so_no, l.customer));
+}
+
 /** Does an FG match the search: its name, SFG, SO numbers, customers or RM? */
 export function fgMatches(f: DemandFg, q: string): boolean {
   if (!q) return true;
-  return has(q, f.name, f.company, f.sfg.name)
-    || f.so_lines.some((l) => has(q, l.so_no, l.customer))
-    || f.rm.some((r) => has(q, r.material));
+  return fgOwnMatches(f, q) || f.rm.some((r) => has(q, r.material));
 }
 
-/** Does a material match the search: its name, its matches, its POs, or an FG/SO needing it? */
+/** Does a material match the search: its name, its matches, its POs, or an FG/SO needing it?
+ *  An FG counts by its own name, SFG, SO or customer only, never by its other RM, or
+ *  searching one RM would list every RM used beside it. */
 export function materialMatches(m: DemandMaterial, fgById: Map<number, DemandFg>, q: string): boolean {
   if (!q) return true;
-  if (has(q, m.name) || m.stock.some((s) => has(q, s.name))
-    || m.orders.some((o) => has(q, o.po_number, o.sku_name, o.vendor))) return true;
-  return m.fgs.some((x) => {
+  return materialOwnMatches(m, q) || m.fgs.some((x) => {
     const f = fgById.get(x.fg_id);
-    return f ? fgMatches(f, q) : has(q, x.name);
+    return f ? fgOwnMatches(f, q) : has(q, x.name);
   });
+}
+
+/** Does the RM itself match: its name, the Stock Take items it took, or its POs? */
+function materialOwnMatches(m: DemandMaterial, q: string): boolean {
+  return has(q, m.name) || m.stock.some((s) => has(q, s.name))
+    || m.orders.some((o) => has(q, o.po_number, o.sku_name, o.vendor));
+}
+
+/** The By material rows for a search: the RMs the text names (by name, Stock Take
+ *  item or PO) when there are any; otherwise the RMs of the FGs / SOs it names. */
+export function filterMaterials(rows: DemandMaterial[], fgById: Map<number, DemandFg>, q: string): DemandMaterial[] {
+  if (!q) return rows;
+  const own = rows.filter((m) => materialOwnMatches(m, q));
+  return own.length ? own : rows.filter((m) => materialMatches(m, fgById, q));
 }
 
 export interface MaterialTotals {
