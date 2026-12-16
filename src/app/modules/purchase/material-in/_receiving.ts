@@ -54,3 +54,21 @@ export function inwardDayLabel(iso: string | null | undefined): string | null {
   const ist = new Date(at.getTime() + IST_OFFSET_MS);
   return `${String(ist.getUTCDate()).padStart(2, "0")} ${MONTHS[ist.getUTCMonth()]} ${ist.getUTCFullYear()}`;
 }
+
+export type ReceivingPill = { text: string; bg: string; color: string; border: string };
+
+// The PO's receiving status (po_header.status) as a pill. Set on every box change
+// (backend services/receipt_match.py): fully received once every article's received
+// quantity matches the order; extra = more net weight than ordered. "NO PO" is an
+// IMS entry no ERP PO carries, copied onto a PO of its own (scratch/ims_boxes_to_erp.py
+// --no-po): goods already in, listed under Completed. Pending / none: no pill.
+const RECEIVING_PILLS: Record<string, ReceivingPill> = {
+  "fully received": { text: "Fully received", bg: "#eaf6ed", color: "var(--text-success)", border: "#b6dbb1" },
+  "extra received": { text: "Extra received", bg: "#fbe7d6", color: "#9a5b00", border: "#f0cfa0" },
+  "partially received": { text: "Partially received", bg: "#eaf0fb", color: "#2c5fa8", border: "#c3d4f0" },
+  "no po": { text: "No PO", bg: "#f3eefb", color: "#6b4fa0", border: "#d8cbef" },
+};
+
+export function receivingPill(status: string | null | undefined): ReceivingPill | null {
+  return RECEIVING_PILLS[(status ?? "").toLowerCase()] ?? null;
+}

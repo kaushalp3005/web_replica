@@ -34,7 +34,7 @@ import {
 } from "@/lib/qc";
 import { SendIntimationModal } from "./_SendIntimationModal";
 import { ALL_SITES, initialChoice, rowSite, seesEverySite, siteChoices, siteSectionLabel, sitesFor } from "./_siteSection";
-import { dateColumn, inwardDayLabel, lastBoxLabel, nextSort, sectionSort } from "./_receiving";
+import { dateColumn, inwardDayLabel, lastBoxLabel, nextSort, receivingPill, sectionSort } from "./_receiving";
 import { dayLabel, receivedCount } from "./_poSummary";
 import { PoSummaryCards } from "./_PoSummaryCards";
 
@@ -1117,21 +1117,16 @@ function EntityPill({ entity }: { entity?: string | null }) {
 // Pending arrival (grey) / Arrived (amber/blue) / Completed (green). For
 // Completed, also reflect accepted/rejected counts from the summary.
 
-// Receiving status pill from po_header.status (set on box change). Extra = more
-// net weight received than the ordered PO weight. Returns null for pending/empty
-// unless a pendingLabel is given (used in the receipt breakdown banner).
+// Receiving status pill from po_header.status (receivingPill, _receiving). Returns
+// null for pending/empty unless a pendingLabel is given (used in the receipt
+// breakdown banner).
 function ReceivingStatusBadge({ status, pendingLabel }: { status?: string | null; pendingLabel?: string }) {
-  const s = (status ?? "").toLowerCase();
-  const pill = (bg: string, color: string, border: string, text: string) => (
-    <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-sm whitespace-nowrap" style={{ background: bg, color, border: `1px solid ${border}` }}>{text}</span>
+  const p = receivingPill(status)
+    ?? (pendingLabel ? { text: pendingLabel, bg: "var(--surface-disabled)", color: "var(--text-secondary)", border: "var(--aws-border)" } : null);
+  if (!p) return null;
+  return (
+    <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-sm whitespace-nowrap" style={{ background: p.bg, color: p.color, border: `1px solid ${p.border}` }}>{p.text}</span>
   );
-  // Set on every box change (backend services/receipt_match.py): fully received
-  // once every article's received quantity matches the order.
-  if (s === "fully received") return pill("#eaf6ed", "var(--text-success)", "#b6dbb1", "Fully received");
-  if (s === "extra received") return pill("#fbe7d6", "#9a5b00", "#f0cfa0", "Extra received");
-  if (s === "partially received") return pill("#eaf0fb", "#2c5fa8", "#c3d4f0", "Partially received");
-  if (pendingLabel) return pill("var(--surface-disabled)", "var(--text-secondary)", "var(--aws-border)", pendingLabel);
-  return null;
 }
 
 // When the PO's last box came in ("Last box 25 Nov"); Completed is in this order.

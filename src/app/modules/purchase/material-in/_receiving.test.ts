@@ -1,6 +1,6 @@
 // node src/app/modules/purchase/material-in/_receiving.test.ts
 import assert from "node:assert/strict";
-import { dateColumn, inwardDayLabel, lastBoxLabel, nextSort, sectionSort } from "./_receiving.ts";
+import { dateColumn, inwardDayLabel, lastBoxLabel, nextSort, receivingPill, sectionSort } from "./_receiving.ts";
 
 // No sort picked: Completed lists the latest received first, the others by PO date.
 assert.equal(sectionSort("completed", undefined), "last_received_at:desc");
@@ -44,5 +44,16 @@ assert.equal(inwardDayLabel("2026-11-27T04:45:00Z"), "27 Nov 2026");
 assert.equal(inwardDayLabel("2026-11-30T20:00:00Z"), "01 Dec 2026");             // 01:30 IST next day
 assert.equal(inwardDayLabel(null), null);
 assert.equal(inwardDayLabel("not a date"), null);
+
+// The receiving-status pill: one per status the backend sets. An IMS entry copied
+// with no PO (status 'NO PO', scratch/ims_boxes_to_erp.py --no-po) shows "No PO".
+assert.equal(receivingPill("fully received")?.text, "Fully received");
+assert.equal(receivingPill("extra received")?.text, "Extra received");
+assert.equal(receivingPill("partially received")?.text, "Partially received");
+assert.equal(receivingPill("NO PO")?.text, "No PO");
+assert.equal(receivingPill("no po")?.text, "No PO");
+assert.equal(receivingPill("pending"), null);
+assert.equal(receivingPill(null), null);
+assert.equal(receivingPill(undefined), null);
 
 console.log("receiving: ok");
