@@ -33,44 +33,19 @@ import { apiFetch } from "@/lib/auth";
 import { useMe } from "@/lib/user";
 import { friendlyApiError } from "@/lib/apiErrors";
 import { ActionButton } from "./_ActionButton";
+import {
+  MAKER_ROLES,
+  mayApprove,
+  mayPropose,
+  meIsAdmin,
+  missingPayloadKeys,
+  roleCodes,
+  withReasonInPayload,
+} from "./_amendmentRules";
 
-// ── Role matrix (mirrors server_replica/router_amendments.py) ────────────
-
-const MAKER_ROLES: Record<string, ReadonlySet<string>> = {
-  one_off_material_add:      new Set(["team_leader"]),
-  one_off_material_remove:   new Set(["team_leader"]),
-  permanent_bom_add:         new Set(["floor_manager"]),
-  permanent_bom_remove:      new Set(["floor_manager"]),
-  permanent_bom_qty_change:  new Set(["floor_manager"]),
-  plan_delete:               new Set(["planner"]),
-  stop_process:              new Set(["floor_manager"]),
-  force_unlock:              new Set(["floor_manager"]),
-  uom_correction:            new Set(["planner"]),
-  ncr_disposition:           new Set(["qc_inspector"]),
-  unbalanced_close_override: new Set(["floor_manager"]),
-  ega_override:              new Set(["team_leader"]),
-};
-
-const CHECKER1_ROLES: Record<string, ReadonlySet<string>> = {
-  one_off_material_add:      new Set(["floor_manager"]),
-  one_off_material_remove:   new Set(["floor_manager"]),
-  permanent_bom_add:         new Set(["planner"]),
-  permanent_bom_remove:      new Set(["planner"]),
-  permanent_bom_qty_change:  new Set(["planner"]),
-  plan_delete:               new Set(["admin", "production_manager"]),
-  stop_process:              new Set(["admin", "production_manager"]),
-  force_unlock:              new Set(["admin"]),
-  uom_correction:            new Set(["admin"]),
-  ncr_disposition:           new Set(["floor_manager"]),
-  unbalanced_close_override: new Set(["admin", "production_manager"]),
-  ega_override:              new Set(["floor_manager"]),
-};
-
-const CHECKER2_ROLES: Record<string, ReadonlySet<string>> = {
-  permanent_bom_add:         new Set(["admin"]),
-  permanent_bom_remove:      new Set(["admin"]),
-  permanent_bom_qty_change:  new Set(["admin"]),
-};
+// ── Role matrix and payload keys: ./_amendmentRules (mirrors router_amendments.py).
+// Stop and force unlock are approved by the production head only; admins
+// don't count for those two.
 
 // Union of every maker role across all request types — used to gate the
 // "Propose Amendment" CTA itself (admin bypass is handled by ActionButton).
@@ -144,43 +119,12 @@ async function readErrMsg(res: Response, fallback: string): Promise<string> {
   return fallback;
 }
 
-// ── Role-membership helpers ───────────────────────────────────────────────
-
-function userRoleCodes(me: ReturnType<typeof useMe>): Set<string> {
-  const codes = new Set<string>();
-  if (!me) return codes;
-  if (typeof me.role_name === "string") codes.add(me.role_name);
-  const roles = Array.isArray(me.roles) ? me.roles : [];
-  for (const r of roles) {
-    if (typeof r === "string") {
-      codes.add(r);
-    } else if (r && typeof r === "object") {
-      const c = (r.code ?? r.role_name ?? "") as string;
-      if (c) codes.add(c);
-    }
-  }
-  return codes;
-}
-
-function isAdminMe(me: ReturnType<typeof useMe>): boolean {
-  if (!me) return false;
-  if (me.is_admin === true) return true;
-  const roles = Array.isArray(me.roles) ? me.roles : [];
-  return roles.some((r) => {
-    if (typeof r === "string") return r === "admin";
-    if (!r || typeof r !== "object") return false;
-    if (r.is_admin === true) return true;
-    const c = (r.code ?? r.role_name ?? "") as string;
-    return c === "admin";
-  });
-}
-
 // ── Tab component ────────────────────────────────────────────────────────
 
 export function AmendmentsTab({ jcId }: { jcId: number }) {
   const me = useMe();
-  const myRoles = useMemo(() => userRoleCodes(me), [me]);
-  const isAdmin = useMemo(() => isAdminMe(me), [me]);
+  const myRoles = useMemo(() => roleCodes(me), [me]);
+  const isAdmin = useMemo(() => meIsAdmin(me), [me]);
 
   const [rows, setRows] = useState<AmendmentRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -236,7 +180,8 @@ export function AmendmentsTab({ jcId }: { jcId: number }) {
             Amendments
           </h3>
           <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-            Maker-checker proposals to modify BOM, plan, or JC state.
+            Maker-checker proposals to modify BOM, plan, or JC state. Force unlock and
+            stop requests wait here for the production head.
           </p>
         </div>
         <ActionButton
@@ -342,15 +287,9 @@ function AmendmentCard({
   //   pending_final  → second-checker approve / reject visible to checker2
   //                    roles for this request_type (two-checker types only).
   //   any pending    → withdraw visible to the maker.
-  const checker1Allow = CHECKER1_ROLES[row.request_type] ?? new Set<string>();
-  const checker2Allow = CHECKER2_ROLES[row.request_type] ?? new Set<string>();
-  const meIsChecker1 = isAdmin || Array.from(checker1Allow).some((r) => myRoles.has(r));
-  const meIsChecker2 = isAdmin || Array.from(checker2Allow).some((r) => myRoles.has(r));
   const meIsMaker = meUserId != null && String(row.maker_user_id) === meUserId;
 
-  const showApproveReject =
-    (status === "pending_review" && meIsChecker1) ||
-    (status === "pending_final" && meIsChecker2);
+  const showApproveReject = mayApprove(row.request_type, status, myRoles, isAdmin);
   const showWithdraw =
     (status === "pending_review" || status === "pending_final") && meIsMaker;
 
@@ -508,11 +447,7 @@ function ProposeAmendmentModal({
   // Admins see everything; otherwise the union of their roles × maker
   // matrix. Keeps the dropdown sane and the server's role-gate happy.
   const visibleTypes = useMemo(() => {
-    if (isAdmin) return REQUEST_TYPE_OPTIONS;
-    return REQUEST_TYPE_OPTIONS.filter((opt) => {
-      const allow = MAKER_ROLES[opt.value] ?? new Set<string>();
-      return Array.from(allow).some((r) => myRoles.has(r));
-    });
+    return REQUEST_TYPE_OPTIONS.filter((opt) => mayPropose(opt.value, myRoles, isAdmin));
   }, [isAdmin, myRoles]);
 
   const [requestType, setRequestType] = useState<string>(visibleTypes[0]?.value ?? "");
@@ -610,48 +545,14 @@ function ProposeAmendmentModal({
       setError(`Payload is not valid JSON: ${e instanceof Error ? e.message : "parse error"}`); // local parse error stays raw — not an API error
       return;
     }
-    // W4-MED-8 — best-effort per-request-type required-keys check. The
-    // backend is the authority (router_amendments.py validates each shape
-    // against a Pydantic model and 400s on a missing key), but failing in
-    // the browser saves a round-trip and gives a more readable error.
-    //
-    // TODO(C11-followup) — promote this from a hand-maintained dict into
-    // the per-type Zod schemas the audit roadmap calls for. Each entry
-    // below mirrors the minimum field set the corresponding server
-    // handler reads off the payload:
-    //   one_off_material_add          : material_code, qty, uom
-    //   one_off_material_remove       : material_code
-    //   permanent_bom_add             : material_code, qty, uom
-    //   permanent_bom_remove          : material_code
-    //   permanent_bom_qty_change      : material_code, qty
-    //   plan_delete                   : plan_id
-    //   stop_process                  : reason_code
-    //   force_unlock                  : authority
-    //   uom_correction                : from_uom, to_uom
-    //   ncr_disposition               : ncr_id, disposition
-    //   unbalanced_close_override     : output_kg
-    //   ega_override                  : ega_kg
-    const REQUIRED_KEYS_BY_TYPE: Record<string, string[]> = {
-      one_off_material_add:      ["material_code", "qty", "uom"],
-      one_off_material_remove:   ["material_code"],
-      permanent_bom_add:         ["material_code", "qty", "uom"],
-      permanent_bom_remove:      ["material_code"],
-      permanent_bom_qty_change:  ["material_code", "qty"],
-      plan_delete:               ["plan_id"],
-      stop_process:              ["reason_code"],
-      force_unlock:              ["authority"],
-      uom_correction:            ["from_uom", "to_uom"],
-      ncr_disposition:           ["ncr_id", "disposition"],
-      unbalanced_close_override: ["output_kg"],
-      ega_override:              ["ega_kg"],
-    };
-    const required = REQUIRED_KEYS_BY_TYPE[requestType];
-    if (required) {
-      const missing = required.filter((k) => !(k in parsedPayload));
-      if (missing.length > 0) {
-        setError(`Payload is missing required keys for ${requestType}: ${missing.join(", ")}`);
-        return;
-      }
+    // Best-effort required-keys check; the server (amendments_v2
+    // ._validate_payload) is the authority. Stop / force-unlock requests take
+    // the reason typed above as their payload's reason.
+    parsedPayload = withReasonInPayload(requestType, parsedPayload, reason);
+    const missing = missingPayloadKeys(requestType, parsedPayload);
+    if (missing.length > 0) {
+      setError(`Payload is missing required keys for ${requestType}: ${missing.join(", ")}`);
+      return;
     }
     setSubmitting(true);
     try {

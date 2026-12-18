@@ -60,34 +60,33 @@ export function useLockState(detail: LockSource | null | undefined): LockState {
   }, [detail]);
 }
 
-// C3-H1 + H2 — shared role gate used by both LockBanner CTA and the
-// OverflowMenu's `showForceUnlock` item. Roles permitted to force-unlock a
-// JC mirror the backend's unlock_authority check on PUT /force-unlock:
-// admin, floor_manager, plant_manager, and inventory_manager. Previously
-// inventory_manager was missing from the LockBanner gate (and the menu
-// gated on `is_admin` only) so the two CTAs disagreed on who could trigger
-// the action. This util is the single source of truth.
-const UNLOCK_ROLES: ReadonlySet<string> = new Set([
-  "admin",
-  "floor_manager",
-  "plant_manager",
-  "inventory_manager",
-]);
+// The one role gate for Force unlock and Stop, shared by the LockBanner CTA,
+// the detail page's ⋮ menu and the list page's row button. Since 2026-12-17
+// only the production head may force-unlock or stop a job card — admins and
+// floor / plant / inventory managers included no longer (the backend answers
+// 403 production_head_required). Everyone else asks for it on the card's
+// Amendments tab and the production head's approval does it. Admins do NOT
+// count: the role must be held, as the backend's holds_role_strictly checks.
+export const PRODUCTION_HEAD = "production_head";
 
-export function userMayForceUnlock(me: MeResponse | null | undefined): boolean {
+export function isProductionHead(me: MeResponse | null | undefined): boolean {
   if (!me) return false;
-  if (me.is_admin) return true;
-  if (typeof me.role_name === "string" && UNLOCK_ROLES.has(me.role_name)) return true;
+  if (me.role_name === PRODUCTION_HEAD) return true;
   const roles = Array.isArray(me.roles) ? me.roles : [];
   for (const r of roles) {
-    if (typeof r === "string" && UNLOCK_ROLES.has(r)) return true;
-    if (r && typeof r === "object") {
+    if (typeof r === "string") {
+      if (r === PRODUCTION_HEAD) return true;
+    } else if (r && typeof r === "object") {
       const env = r as MeRoleEnvelope;
-      const code = env.code ?? env.role_name ?? "";
-      if (UNLOCK_ROLES.has(code)) return true;
+      if ((env.code ?? env.role_name ?? "") === PRODUCTION_HEAD) return true;
     }
   }
   return false;
+}
+
+/** Force unlock (and Stop): the production head only. */
+export function userMayForceUnlock(me: MeResponse | null | undefined): boolean {
+  return isProductionHead(me);
 }
 
 // C3-MED-1 — tiny helper for operational form inputs that need to surface

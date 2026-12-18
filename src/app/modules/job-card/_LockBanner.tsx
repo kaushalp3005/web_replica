@@ -5,11 +5,11 @@
 // Renders an amber/red banner above every operational form section (Output &
 // Accounting, Quality, Annexures, Shifts, etc.) when the parent useLockState
 // hook reports `isLocked === true`. The banner explains WHY the JC is locked
-// (`locked_reason`) and — for admin / floor_manager / plant_manager /
-// inventory_manager users — exposes a CTA that triggers the SAME
-// `forceUnlockJc(authority, reason)` flow the page header's overflow ⋮ menu
-// runs (passed in via the `onForceUnlockClick` prop — no more scroll-to-top
-// deep link).
+// (`locked_reason`) and offers one button. Since 2026-12-17 force unlock is the
+// production head's alone: the production head gets "Force unlock" (the SAME
+// flow as the page header's ⋮ menu, via `onForceUnlockClick`); anyone else
+// who may raise the request gets "Request force unlock" (`onRequestUnlockClick`),
+// which waits on the Amendments tab for the head's approval.
 //
 // Stable DOM id (C3-MED-1):
 //   The banner renders with id=`jc-lock-banner-{jobCardId}` so disabled
@@ -25,6 +25,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { userStore } from "@/lib/auth";
 import { lockBannerId, userMayForceUnlock } from "./_useLockState";
+import { mayPropose, meIsAdmin, roleCodes } from "./_amendmentRules";
 
 /** What a locked card is waiting on, worded by the job card page (which has the
  *  chain) for every banner inside its tabs (which don't) — e.g. "Waiting on job
@@ -42,10 +43,12 @@ export interface LockBannerProps {
    *  alert (still announced to AT via role/aria-live). */
   jcId?: number | string;
   /** Triggers the SAME force-unlock RPC the OverflowMenu uses
-   *  (prompts for authority + reason, then PUTs /force-unlock). Required
-   *  for the CTA to function — when omitted, the CTA is hidden so we
-   *  don't render a button that does nothing. */
+   *  (prompts for the reason, then PUTs /force-unlock). Shown to the
+   *  production head only; hidden when omitted. */
   onForceUnlockClick?: () => void;
+  /** Raises a force_unlock request for the production head. Shown to anyone
+   *  else who may raise it; hidden when omitted. */
+  onRequestUnlockClick?: () => void;
 }
 
 export function LockBanner({
@@ -54,6 +57,7 @@ export function LockBanner({
   status,
   jcId,
   onForceUnlockClick,
+  onRequestUnlockClick,
 }: LockBannerProps) {
   // userStore.load() reads localStorage, so the first SSR pass and the
   // first client render disagree if we call it inline. Hold the result in
@@ -66,12 +70,15 @@ export function LockBanner({
   // (e.g. an admin grants the operator inventory_manager while the JC is
   // open) flips the CTA visibility without a page reload.
   const [canUnlock, setCanUnlock] = useState(false);
+  const [canRequest, setCanRequest] = useState(false);
   const waitingOn = useContext(WaitingOnContext);
   useEffect(() => {
-    queueMicrotask(() => setCanUnlock(userMayForceUnlock(userStore.load())));
-    const unsubscribe = userStore.subscribe((next) => {
-      setCanUnlock(userMayForceUnlock(next));
-    });
+    const read = (me: ReturnType<typeof userStore.load>) => {
+      setCanUnlock(userMayForceUnlock(me));
+      setCanRequest(mayPropose("force_unlock", roleCodes(me), meIsAdmin(me)));
+    };
+    queueMicrotask(() => read(userStore.load()));
+    const unsubscribe = userStore.subscribe((next) => read(next));
     return unsubscribe;
   }, []);
 
@@ -89,7 +96,11 @@ export function LockBanner({
   // Hide the CTA when we don't have a handler — clicking a button that
   // does nothing is worse than not showing one. The OverflowMenu remains
   // discoverable from the page header.
-  const showCta = canUnlock && typeof onForceUnlockClick === "function";
+  const cta = canUnlock
+    ? (typeof onForceUnlockClick === "function" ? { label: "Force unlock", onClick: onForceUnlockClick } : null)
+    : canRequest && typeof onRequestUnlockClick === "function"
+      ? { label: "Request force unlock", onClick: onRequestUnlockClick }
+      : null;
 
   return (
     <div
@@ -125,18 +136,18 @@ export function LockBanner({
           <p className="text-[12px] sm:text-[13px] mt-1 break-words">{reasonText}</p>
         </div>
       </div>
-      {showCta ? (
+      {cta ? (
         <div className="shrink-0 lg:pt-0.5">
           <button
             type="button"
-            onClick={onForceUnlockClick}
+            onClick={cta.onClick}
             className={[
               "h-8 px-3 rounded-[2px] text-[12px] font-semibold border",
               "bg-white border-[#f0c7be] text-[#b1361e]",
               "hover:bg-[#fbeced] focus:outline-none focus:ring-1 focus:ring-[#b1361e]",
             ].join(" ")}
           >
-            Force unlock
+            {cta.label}
           </button>
         </div>
       ) : null}

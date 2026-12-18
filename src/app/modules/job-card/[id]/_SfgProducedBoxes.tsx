@@ -4,7 +4,8 @@
 // analogue (_SectionEditor.tsx), adapted to the SFG data model. Saved boxes are
 // GROUPED BY BATCH (job_card_batch_v2 link) into expandable cards. Each card:
 //   • editable box table (Gross / Net / Batch / Count) + per-section Update
-//     (PUT /wip-boxes) — only PRINTED boxes are editable; received ones are locked;
+//     (PUT /wip-boxes) — PENDING, PRINTED and DISPATCHED boxes are editable;
+//     received and consumed ones are locked (sfg_box_service._BOX_EDITABLE_STATUSES);
 //   • an "+ Add Boxes" panel (Count → Generate → Save New Boxes → POST /wip-boxes)
 //     that appends more boxes to that batch (the backend counter continues);
 //   • Print all + Print range (From#–To#) + per-box print, via the client-side
@@ -295,7 +296,9 @@ function BatchGroupCard({
     };
   };
 
-  const isEditable = (b: ProducedBox) => b.status === "PENDING" || b.status === "PRINTED";
+  // DISPATCHED = printed into a closed batch (since 2026-12-17); still editable.
+  const isEditable = (b: ProducedBox) =>
+    b.status === "PENDING" || b.status === "PRINTED" || b.status === "DISPATCHED";
 
   async function doUpdate() {
     // Save the edited (editable) boxes — status unchanged; only the print action
@@ -447,7 +450,7 @@ function BatchGroupCard({
     const red = (field: string) => (changedKeys?.has(`box:${b.box_id}.${field}`) ? " bg-[#fbeced]" : "");
     return {
       box: b,
-      printed: b.status === "PRINTED",
+      printed: b.status === "PRINTED" || b.status === "DISPATCHED",
       number: boxNum(b.box_id),
       sfg: b.fg_sku_name || b.sfg_code || "—",
       status: (b.status || "—").toLowerCase(),

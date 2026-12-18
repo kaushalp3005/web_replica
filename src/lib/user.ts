@@ -197,7 +197,7 @@ export function useRequireModuleAccess(
 // server_replica/app/modules/production/services/job_card_v2.py:59):
 // operationally locked = `is_locked && !force_unlocked`. We surface the
 // raw reason text for hover-tooltips on the list-page lock chip and the
-// admin/floor-manager force-unlock CTA gating via `mayForceUnlock`.
+// production head's force-unlock CTA gating via `mayForceUnlock`.
 export type RowLockSource = {
   status?: string | null;
   // `locked_reason` is the canonical column; `lock_reason` is the
@@ -214,8 +214,8 @@ export interface RowLockIndicator {
   isLocked: boolean;
   /** Server reason — surfaced on hover. Null when none. */
   lockedReason: string | null;
-  /** True when an admin / floor_manager / plant_manager / inventory_manager
-   *  is signed in and can act on the row's Force-Unlock CTA. */
+  /** True when the production head is signed in (admins don't count, since
+   *  2026-12-17) and can act on the row's Force-Unlock CTA. */
   mayForceUnlock: boolean;
   /** True when the row is locked AND the user can act on the CTA AND the
    *  row has not already been force-unlocked. Mirrors the gating used by

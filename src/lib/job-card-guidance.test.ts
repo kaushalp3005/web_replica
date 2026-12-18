@@ -31,16 +31,23 @@ check("waiting, unknown", waitingText(null),
 check("locked: no 'assign a team and START' as the first instruction",
   lifecycleHint({ status: "locked", locked: true, lockedReason: "awaiting_previous_stage", upstream: up }),
   { title: "Waiting on the previous stage.",
-    body: "Waiting on job card PLAN-7-L1-S1 (Sorting, in progress) to send its material. This card unlocks by itself when it does. Then assign a team on the Overview tab and press START." });
+    body: "Waiting on job card PLAN-7-L1-S1 (Sorting, in progress) to send its material. This card unlocks by itself when it does. Then assign a team on the Overview tab, mark the material received and press START." });
 check("locked for another reason",
   lifecycleHint({ status: "unlocked", locked: true, lockedReason: "qc_hold", upstream: null })?.title,
   "Job card is locked.");
 check("ready, no team yet",
   lifecycleHint({ status: "unlocked", locked: false, lockedReason: null, upstream: null })?.body,
-  "Assign a team on the Overview tab, then press START to enable Output, Accounting, Quality and Remarks.");
-check("team assigned",
-  lifecycleHint({ status: "assigned", locked: false, lockedReason: null, upstream: null })?.body,
-  "Press START above to enable Output, Accounting, Quality and Remarks.");
+  "Assign a team on the Overview tab and mark the material received (scan its boxes on the Raw Material tab, receive the floor requisition, or press MATERIAL RECEIVED above). Then press START to enable Output, Accounting, Quality and Remarks.");
+check("team assigned: START waits for the material",
+  lifecycleHint({ status: "assigned", locked: false, lockedReason: null, upstream: null }),
+  { title: "Material not received yet.",
+    body: "Scan its boxes on the Raw Material tab, receive the floor requisition, or press MATERIAL RECEIVED above. Then press START to enable Output, Accounting, Quality and Remarks." });
+check("material received",
+  lifecycleHint({ status: "material_received", locked: false, lockedReason: null, upstream: null }),
+  { title: "Material received.", body: "Press START above to enable Output, Accounting, Quality and Remarks." });
+check("locked for another reason: names what stays hidden",
+  lifecycleHint({ status: "unlocked", locked: true, lockedReason: "qc_hold", upstream: null })?.body,
+  "qc hold. Assign Team, Material received and START stay hidden until it is unlocked.");
 check("started: nothing", lifecycleHint({ status: "in_progress", locked: false, lockedReason: null, upstream: null }), null);
 check("locked mid-run: the tabs say it", lifecycleHint({ status: "in_progress", locked: true, lockedReason: "qc_hold", upstream: null }), null);
 

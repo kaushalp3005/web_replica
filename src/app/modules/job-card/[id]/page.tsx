@@ -40,10 +40,12 @@ import { lifecycleHint, refusalCode, savedButOpenNote, upstreamCard, waitingText
 import { boxedFg, calculatedConsumption, followsCalculation, qtyText, type BatchBoxes } from "@/lib/job-card-calculated";
 import { classifyProcess, classifySteps, isPmBearingStage, STAGE_CREATE_WIP } from "@/lib/processCatalog";
 import { friendlyApiError } from "@/lib/apiErrors";
+import { tickedFrom, tickNote, type Tick } from "@/lib/job-card-wip-checklist";
 import { hasBomChanges, type BomChanges } from "@/lib/job-card-bom-rules";
 import { BackLink } from "@/components/BackLink";
 import { LockBanner, WaitingOnContext } from "../_LockBanner";
-import { lockBannerId, useLockState, userMayForceUnlock } from "../_useLockState";
+import { isProductionHead, lockBannerId, useLockState } from "../_useLockState";
+import { cardActionRequestBody, cardMenuActions, meIsAdmin, roleCodes } from "../_amendmentRules";
 // C10 / C11 (Wave 4) — canonical role-gated action button + amendments tab.
 import { ActionButton, LockableButton } from "../_ActionButton";
 import { AmendmentsTab } from "../_AmendmentsTab";
@@ -53,6 +55,7 @@ import { MaterialAllocationTab } from "./_MaterialAllocationTab";
 import { rollupByArticle, matchIssues, varianceBaseline, type ArticleIssue, type VarianceBaseline } from "@/lib/scanRollup";
 import { boxingState, rollupBoxesByBatch, type BoxingBatch } from "@/lib/job-card-boxing";
 import { SfgProducedBoxes, type BatchOpt } from "./_SfgProducedBoxes";
+import { EditHeaderDialog, HEADER_PATCHABLE_STATUSES, ManageQualityRowsDialog } from "./_JcDialogs";
 import type { BoxLabelContext } from "./boxLabel";
 import { cartonCustomerOf } from "@/lib/carton-labels";
 import { CartonStickerPanel } from "./_CartonStickerPanel";
@@ -323,6 +326,8 @@ type JobCardDetail = {
    *  counted in the conservation identity. */
   additives?: AdditiveServerRow[];
   qc?: Record<string, unknown> | null;
+  /** Create-WIP checklist ticks, {"<step job card id>": {by, at}} (migration 150). */
+  wip_checklist?: unknown;
 
   annexure_a_b_metal_detection?: AnnexureRow[];
   annexure_b_weight_checks?: AnnexureRow[];
@@ -355,10 +360,9 @@ const TABS: { key: TabKey; label: string; short?: string }[] = [
   { key: "sfgboxes",   label: "Boxes printing", short: "Boxes" },
   { key: "quality",    label: "Quality" },
   { key: "remarks",    label: "Remarks" },
-  // Amendments tab hidden per operator request. The 'amendments' route
-  // case is kept below so a stale ?tab=amendments URL doesn't 404, and
-  // AmendmentsTab + the backend endpoints remain untouched — only the
-  // tab strip entry is suppressed.
+  // Back since 2026-12-17: force unlock and stop requests wait here for the
+  // production head's approval.
+  { key: "amendments", label: "Amendments", short: "Requests" },
 ];
 
 const STATUS_STYLES: Record<string, { bg: string; fg: string; ring: string }> = {
@@ -772,6 +776,36 @@ async function runForceUnlockJc(
       throw new Error(msg);
     }
     window.alert("Job card force-unlocked.");
+    onReload();
+  } catch (e) {
+    window.alert(friendlyJobCardError(e));
+  }
+}
+
+// Since 2026-12-17 force unlock and stop are the production head's alone.
+// Anyone else asks: the request waits on the card's Amendments tab, and the
+// head's approval there runs the unlock / stop (amendments_v2). Used by the
+// ⋮ menu and every LockBanner.
+async function runRequestOfHead(
+  jobCardId: number,
+  kind: "force_unlock" | "stop_process",
+  onReload: () => void,
+): Promise<void> {
+  const what = kind === "force_unlock" ? "Force unlock" : "Stop";
+  const reason = window.prompt(`${what} — why? The production head sees this reason and approves or rejects it.`);
+  if (reason == null || !reason.trim()) return;
+  try {
+    const res = await apiFetch(`/api/v1/production/amendments`, {
+      method: "POST",
+      body: JSON.stringify(cardActionRequestBody(kind, jobCardId, reason)),
+    });
+    if (!res.ok) throw new Error(await readApiErrorMessage(res, `HTTP ${res.status}`));
+    const data = (await res.json().catch(() => null)) as { amendment?: { request_id?: number } } | null;
+    const id = data?.amendment?.request_id;
+    window.alert(
+      `${what} request${id ? ` #${id}` : ""} sent. ` +
+      "It waits on the Amendments tab until the production head approves it.",
+    );
     onReload();
   } catch (e) {
     window.alert(friendlyJobCardError(e));
@@ -1323,7 +1357,10 @@ function useJcEditLog(jcId: number, dep?: unknown): Set<string> {
 //
 // Mirrors JobCardDetailActivity.updateActionButton — context-sensitive buttons
 // driven by status + lock + chain position:
-//   assigned/material_received & !locked  → START            → PUT /start
+//   unlocked/assigned & !locked           → MATERIAL RECEIVED → POST /acknowledge-material
+//   material_received & !locked           → START            → PUT /start
+//     (START waits for the material since 2026-12-17; a box scan or a
+//      received requisition also marks it)
 //   in_progress                           → COMPLETE          → PUT /complete
 //   completed & has next & kg left        → DISPATCH TO NEXT  → POST /dispatch-to-next
 //   completed & merged process & kg left  → DISTRIBUTE TO PACKAGING → POST /dispatch-group
@@ -1349,6 +1386,7 @@ function ActionBar({ detail, onReload, reloading = false, onOpenTab }: {
   const canStart = useHasPermission("production", "job_cards", "overview", "start");
   const canComplete = useHasPermission("production", "job_cards", "overview", "complete");
   const canClose = useHasPermission("production", "job_cards", "overview", "close");
+  const canReceive = useHasPermission("production", "job_cards", "receive_material", "create");
 
   async function callAction(opts: {
     confirmTitle: string;
@@ -1481,7 +1519,24 @@ function ActionBar({ detail, onReload, reloading = false, onOpenTab }: {
   // Decide which buttons to show; each carries the permission it needs.
   const actions: { label: string; onClick: () => void; allowed: boolean; primary: boolean }[] = [];
 
-  if ((status === "assigned" || status === "material_received") && !isLocked) {
+  if ((status === "unlocked" || status === "assigned") && !isLocked) {
+    // START waits for the material (2026-12-17). Scanning a box onto the
+    // Raw Material tab or receiving the floor requisition marks it too; this is
+    // for material that arrived some other way.
+    actions.push({
+      label: "MATERIAL RECEIVED",
+      allowed: canReceive,
+      primary: true,
+      onClick: () => callAction({
+        confirmTitle: "Material received",
+        confirmMessage: "Is all the material for this job card on the floor? START is allowed once it is marked received.",
+        method: "POST",
+        path: `/api/v1/production/job-cards-v2/${detail.job_card_id}/acknowledge-material`,
+        body: {},
+        okMessage: "Material received. You can press START now.",
+      }),
+    });
+  } else if (status === "material_received" && !isLocked) {
     actions.push({
       label: "START",
       allowed: canStart,
@@ -1949,29 +2004,35 @@ function BatchBand({ detail, onReload }: { detail: JobCardDetail; onReload: () =
 
 // ── Overflow ⋮ menu ──────────────────────────────────────────────────────
 //
-// Mirrors JobCardDetailActivity.showHeaderMenu — items appear conditionally:
-//   Edit header        ↦ when status NOT in {completed, closed, cancelled}
-//   Close JC           ↦ when status == completed
-//   Force unlock       ↦ when is_locked && is_admin
-//   Cancel JC          ↦ when status in {locked, unlocked, assigned}
-//   Manage Quality rows↦ always editable
-// Force unlock + Cancel collect a reason via window.prompt; Edit header /
-// Manage Quality rows open elaborate dialogs on Android (multi-field forms);
-// the web stubs surface an explanatory alert until those screens land.
+// Items appear conditionally:
+//   Edit header          ↦ status in {locked, unlocked, assigned, material_received}
+//                          (the server's PATCHABLE_STATUSES)
+//   Close JC             ↦ status == completed
+//   Force unlock         ↦ is_locked, production head only
+//   Request force unlock ↦ is_locked, anyone else who may raise the request
+//   Stop process         ↦ material_received / in_progress, production head only
+//   Request stop         ↦ the same statuses, anyone else who may raise it
+//   Cancel JC            ↦ status in {locked, unlocked, assigned}, admins
+//   Manage Quality rows  ↦ while the card isn't completed / closed / cancelled
+// Since 2026-12-17 force unlock and stop are the production head's alone; a
+// request lands on the card's Amendments tab, and the head's approval runs it.
 function OverflowMenu({ detail, onReload }: { detail: JobCardDetail; onReload: () => void }) {
   const [open, setOpen] = useState(false);
-  // C1 (Wave 4) — switched from userStore.load() (one-shot, not reactive)
-  // to useMe() (subscribes to userStore + storage events) so the menu
-  // re-evaluates the Force-Unlock gate when /me refreshes mid-session.
+  const [dialog, setDialog] = useState<"header" | "quality" | null>(null);
+  // useMe() re-renders when /me refreshes mid-session, so a role change
+  // flips the gates without a reload.
   const me = useMe();
   const isAdmin = useIsAdmin();
   const status = detail.status ?? "";
-  // Fine-grained permission gates (UX only; server still enforces). Close +
-  // Cancel both map to overview/close; force-unlock to its own sub-module.
+  // Fine-grained permission gates (UX only; server still enforces).
   const canClose = useHasPermission("production", "job_cards", "overview", "close");
   const canForceUnlockPerm = useHasPermission("production", "job_cards", "force_unlock", "create");
+  const canStopPerm = useHasPermission("production", "job_cards", "overview", "complete");
+  const canEditHeader = useHasPermission("production", "job_cards", "overview", "start");
+  const canEditQuality = useHasPermission("production", "job_cards", "quality", "edit");
 
   const editable    = status !== "completed" && status !== "closed" && status !== "cancelled";
+  const headerEditable = HEADER_PATCHABLE_STATUSES.has(status);
   // R10 — Cancel JC is admin-only on the server (router gate added with
   // migration 043). Mirror that here so non-admin operators never see the
   // menu item; eliminates the "Cancel" → 403 surprise. Status range
@@ -1979,19 +2040,19 @@ function OverflowMenu({ detail, onReload }: { detail: JobCardDetail; onReload: (
   const cancellable = (status === "locked" || status === "unlocked" || status === "assigned")
                        && isAdmin && canClose;
   const closeable   = status === "completed" && canClose;
-  // C3-H1 + H2 — use the shared util so the menu agrees with the LockBanner
-  // CTA on who's allowed to force-unlock (admin / floor_manager /
-  // plant_manager / inventory_manager). Previously this gated on `is_admin`
-  // alone, so plant/floor/inventory managers saw the banner CTA but the
-  // menu item was hidden — a confusing dead end.
-  const showForceUnlock = !!detail.is_locked && userMayForceUnlock(me) && canForceUnlockPerm;
+  const cardActions = cardMenuActions(
+    { isLocked: !!detail.is_locked, status },
+    { roles: roleCodes(me), isAdmin: meIsAdmin(me), isHead: isProductionHead(me) },
+  );
 
   const items: { label: string; enabled: boolean; onClick: () => void }[] = [];
-  items.push({
-    label: "Edit header",
-    enabled: editable,
-    onClick: () => window.alert("Edit header dialog is not implemented on web yet. Use the Android app to edit header fields."),
-  });
+  if (canEditHeader) {
+    items.push({
+      label: "Edit header",
+      enabled: headerEditable,
+      onClick: () => setDialog("header"),
+    });
+  }
   if (closeable) {
     items.push({
       label: "Close JC",
@@ -1999,12 +2060,16 @@ function OverflowMenu({ detail, onReload }: { detail: JobCardDetail; onReload: (
       onClick: () => { void closeJc(); },
     });
   }
-  if (showForceUnlock) {
-    items.push({
-      label: "Force unlock",
-      enabled: true,
-      onClick: () => forceUnlockJc(),
-    });
+  for (const a of cardActions) {
+    if (a === "force_unlock" && canForceUnlockPerm) {
+      items.push({ label: "Force unlock", enabled: true, onClick: () => forceUnlockJc() });
+    } else if (a === "stop" && canStopPerm) {
+      items.push({ label: "Stop process", enabled: true, onClick: () => stopJc() });
+    } else if (a === "request_force_unlock") {
+      items.push({ label: "Request force unlock", enabled: true, onClick: () => void runRequestOfHead(detail.job_card_id, "force_unlock", onReload) });
+    } else if (a === "request_stop") {
+      items.push({ label: "Request stop", enabled: true, onClick: () => void runRequestOfHead(detail.job_card_id, "stop_process", onReload) });
+    }
   }
   if (cancellable) {
     items.push({
@@ -2013,11 +2078,13 @@ function OverflowMenu({ detail, onReload }: { detail: JobCardDetail; onReload: (
       onClick: () => cancelJc(),
     });
   }
-  items.push({
-    label: "Manage Quality rows",
-    enabled: editable,
-    onClick: () => window.alert("Manage Quality rows dialog is not implemented on web yet. Use the Quality tab to add rows, or the Android app to edit/delete existing ones."),
-  });
+  if (canEditQuality) {
+    items.push({
+      label: "Manage Quality rows",
+      enabled: editable,
+      onClick: () => setDialog("quality"),
+    });
+  }
 
   async function callApi(method: "PUT" | "POST" | "DELETE", path: string, body: unknown, okMsg: string) {
     try {
@@ -2051,6 +2118,19 @@ function OverflowMenu({ detail, onReload }: { detail: JobCardDetail; onReload: (
     // hits the SAME prompts + RPC path — no behavioural drift between the
     // two entry points (C3-H1 + H2).
     void runForceUnlockJc(detail.job_card_id, onReload);
+  }
+  // The production head's own stop: cancels the card mid-run and sends on or
+  // releases the next stage (POST /stop, job_card_v2.stop_job_card).
+  function stopJc() {
+    const reason = window.prompt("Stop process — reason (recorded under your name):");
+    if (reason == null || !reason.trim()) return;
+    if (!window.confirm(`Stop this job card?\n\nIt is cancelled and can't be restarted.\n\n"${reason.trim()}"`)) return;
+    void callApi(
+      "POST",
+      `/api/v1/production/job-cards-v2/${detail.job_card_id}/stop`,
+      { reason: reason.trim() },
+      "Job card stopped.",
+    );
   }
   function cancelJc() {
     const reason = window.prompt("Cancel Job Card — reason:");
@@ -2120,6 +2200,22 @@ function OverflowMenu({ detail, onReload }: { detail: JobCardDetail; onReload: (
             </button>
           ))}
         </div>
+      ) : null}
+      {dialog === "header" ? (
+        <EditHeaderDialog
+          jobCardId={detail.job_card_id}
+          current={detail}
+          onClose={() => setDialog(null)}
+          onSaved={() => { setDialog(null); onReload(); }}
+        />
+      ) : null}
+      {dialog === "quality" ? (
+        <ManageQualityRowsDialog
+          jobCardId={detail.job_card_id}
+          detail={detail}
+          onClose={() => setDialog(null)}
+          onChanged={onReload}
+        />
       ) : null}
     </div>
   );
@@ -3083,9 +3179,43 @@ function EmptyHint({ children }: { children: React.ReactNode }) {
 // (stage_bucket === 'Create WIP'); hidden on inline (Sorting) and terminal
 // (Final FG / Packaging) stages. Lists the practical operation for this stage
 // and the raw process step(s) that fold into it (combine-aware via the chain),
-// for the operator to confirm. Local tick state (confirmation aid).
+// for the operator to confirm. Each tick is saved on the card with who ticked
+// it (PUT /wip-checklist, migration 150); it used to be lost on reload.
 function CreateWipChecklist({ detail, chain }: { detail: JobCardDetail; chain: ChainStep[] }) {
-  const [ticked, setTicked] = useState<Record<number, boolean>>({});
+  const saved = useMemo(() => tickedFrom(detail.wip_checklist), [detail.wip_checklist]);
+  // Local edits over what the server holds, until the next reload of the card.
+  const [local, setLocal] = useState<Record<number, Tick | null>>({});
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const canTick = useHasPermission("production", "job_cards", "overview", "start");
+  const closedCard = detail.status === "closed" || detail.status === "cancelled";
+  const tickOf = (id: number): Tick | undefined => (id in local ? local[id] ?? undefined : saved[id]);
+
+  async function toggle(id: number, on: boolean) {
+    setSaveError(null);
+    setSavingId(id);
+    const before = id in local ? local[id] : undefined;
+    setLocal((p) => ({ ...p, [id]: on ? { by: null, at: null } : null }));
+    try {
+      const res = await apiFetch(`/api/v1/production/job-cards-v2/${detail.job_card_id}/wip-checklist`, {
+        method: "PUT",
+        body: JSON.stringify({ ticked: { [id]: on } }),
+      });
+      if (!res.ok) throw new Error(await readApiErrorMessage(res, `HTTP ${res.status}`));
+      const data = (await res.json().catch(() => null)) as { wip_checklist?: unknown } | null;
+      const now = tickedFrom(data?.wip_checklist);
+      setLocal((p) => ({ ...p, [id]: now[id] ?? null }));
+    } catch (e) {
+      setLocal((p) => {
+        const next = { ...p };
+        if (before === undefined) delete next[id]; else next[id] = before;
+        return next;
+      });
+      setSaveError(friendlyApiError(e));
+    } finally {
+      setSavingId(null);
+    }
+  }
 
   // Gate on the SERVER's truth first: this JC must be a genuine WIP/SFG producer
   // (output_kind), mirroring the Boxes producer test. This avoids a false
@@ -3131,13 +3261,20 @@ function CreateWipChecklist({ detail, chain }: { detail: JobCardDetail; chain: C
             <input
               type="checkbox"
               className="shrink-0 w-5 h-5 mt-0.5 md:w-auto md:h-auto md:mt-0"
-              checked={!!ticked[it.id]}
-              onChange={(e) => setTicked((p) => ({ ...p, [it.id]: e.target.checked }))}
+              checked={!!tickOf(it.id)}
+              disabled={!canTick || closedCard || savingId !== null}
+              onChange={(e) => void toggle(it.id, e.target.checked)}
             />
-            {it.name}
+            <span className="min-w-0">
+              {it.name}
+              {tickNote(tickOf(it.id)) ? (
+                <span className="ml-2 text-[11px] text-[var(--text-muted)]">{tickNote(tickOf(it.id))}</span>
+              ) : null}
+            </span>
           </label>
         ))}
       </div>
+      {saveError ? <p className="mt-2 text-[12px] text-[var(--aws-error)]">{saveError}</p> : null}
     </Panel>
   );
 }
@@ -3437,6 +3574,7 @@ function RemarksTab({ detail, onReload }: { detail: JobCardDetail; onReload: () 
             detail.job_card_id,
             onReload,
           )}
+          onRequestUnlockClick={() => void runRequestOfHead(detail.job_card_id, "force_unlock", onReload)}
         />
         <form onSubmit={onSubmit}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
@@ -3486,17 +3624,15 @@ function SignOffsTab({ detail, onReload }: { detail: JobCardDetail; onReload: ()
   const isSigned = !!signedBy.trim();
   const status = detail.status ?? "";
   const canSign = status === "completed";
-  // Fine-grained permission gate (UX only; server still enforces): the
-  // Production Head sign-off is given by floor managers and admins
-  // (useHasRole counts admins and every role the user holds).
-  const maySignOffs = useHasPermission("production", "job_cards", "sign_offs", "create");
-  const isFloorManager = useHasRole("floor_manager");
-  const canSignOff = maySignOffs && isFloorManager;
-
   // C1 (Wave 4) — useMe() so the cached name re-renders when /me refreshes
   // (admin renamed the operator, etc.). The server records the logged-in
   // user; it used to take a typed name, so anyone's name could be signed.
   const me = useMe();
+  // Only the production head signs (2026-12-17): holding the production_head
+  // role, among any of the user's roles. Being an admin or a floor manager is
+  // not enough; the server refuses them too (holds_role_strictly).
+  const maySignOffs = useHasPermission("production", "job_cards", "sign_offs", "create");
+  const canSignOff = maySignOffs && isProductionHead(me);
   const myName = me?.full_name?.trim() || "you";
 
   const [submitting, setSubmitting] = useState(false);
@@ -3551,7 +3687,9 @@ function SignOffsTab({ detail, onReload }: { detail: JobCardDetail; onReload: ()
                   <div className="text-[14px] font-semibold text-[var(--text-secondary)]">Pending sign-off</div>
                   <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
                     {canSign
-                      ? "Production has been completed — ready to sign."
+                      ? (canSignOff
+                          ? "Production has been completed — ready to sign."
+                          : "Production has been completed — waiting for the production head to sign.")
                       : "Production must be completed before sign-off."}
                   </div>
                 </>
@@ -6016,6 +6154,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
           detail.job_card_id,
           onReload,
         )}
+        onRequestUnlockClick={() => void runRequestOfHead(detail.job_card_id, "force_unlock", onReload)}
       />
       {/* ── Stage 3: batch context selector ──────────────────────────────
           Shown above FG Output so the form's "what am I editing" is
@@ -8077,7 +8216,7 @@ function SubsectionLabel({ children, className }: { children: React.ReactNode; c
 //
 //  Bottom Save Quality dispatches chained POSTs:
 //    weight samples (one per sample) → environment params (one per param)
-//    → QC verification (as a remark on v2: addRemark with structured content)
+//    → QC verification (POST /qc-verification: the card's QC row + a remark)
 // ═════════════════════════════════════════════════════════════════════════════
 
 function QualityTab({ detail, onReload }: { detail: JobCardDetail; onReload: () => void }) {
@@ -8132,8 +8271,17 @@ function QualityTab({ detail, onReload }: { detail: JobCardDetail; onReload: () 
   );
 
   // ── QC Verification ────────────────────────────────────────────────────
-  const [qcPassed, setQcPassed] = useState<boolean | null>(null);
-  const [qcFindings, setQcFindings] = useState("");
+  // Starts from the card's saved QC row (job_card_qc_v2: result + findings).
+  const savedQc = useMemo(() => {
+    const q = detail.qc ?? null;
+    const result = String(q?.["result"] ?? "");
+    return {
+      passed: result === "pass" ? true : result === "fail" ? false : null,
+      findings: String(q?.["findings"] ?? "").trim(),
+    };
+  }, [detail.qc]);
+  const [qcPassed, setQcPassed] = useState<boolean | null>(savedQc.passed);
+  const [qcFindings, setQcFindings] = useState(savedQc.findings);
 
   // R12/C8 — server-stamped QC sign-off. job_card_sign_off_v2 holds the
   // role='qc_inspector' row written when QC ticks the box; we surface it
@@ -8326,23 +8474,21 @@ function QualityTab({ detail, onReload }: { detail: JobCardDetail; onReload: () 
         }
       }
 
-      // ── QC Verification (recorded as a remark on v2) ──────────────
-      const hasFindings = qcFindings.trim().length > 0;
-      const failed = qcPassed === false;
-      if (hasFindings || failed) {
-        setProgress("Finalising QC verification…");
-        const remark = `[QC verdict: ${failed ? "FAIL" : qcPassed ? "PASS" : "—"}] ${hasFindings ? qcFindings.trim() : "(no findings recorded)"}`;
-        const body = {
-          remark_type: failed ? "deviation" : "corrective_action",
-          content: remark,
-        };
-        const res = await apiFetch(`/api/v1/production/job-cards-v2/${detail.job_card_id}/remarks`, {
+      // ── QC Verification ───────────────────────────────────────────
+      // Saved on the card's QC row plus a remark for the trail
+      // (POST /qc-verification). A PASS with no findings used to save
+      // nothing; an unchanged verdict isn't sent again.
+      const findings = qcFindings.trim();
+      const qcChanged = qcPassed !== savedQc.passed || findings !== savedQc.findings;
+      if (qcChanged && (qcPassed !== null || findings)) {
+        setProgress("Saving QC verification…");
+        const res = await apiFetch(`/api/v1/production/job-cards-v2/${detail.job_card_id}/qc-verification`, {
           method: "POST",
-          body: JSON.stringify(body),
+          body: JSON.stringify({ passed: qcPassed, findings: findings || null }),
         });
         if (!res.ok) {
           const msg = await readErrMsg(res, `HTTP ${res.status}`);
-          throw new Error(`QC verdict remark failed: ${msg}`);
+          throw new Error(`QC verification failed: ${msg}`);
         }
       }
 
@@ -8392,6 +8538,7 @@ function QualityTab({ detail, onReload }: { detail: JobCardDetail; onReload: () 
           detail.job_card_id,
           onReload,
         )}
+        onRequestUnlockClick={() => void runRequestOfHead(detail.job_card_id, "force_unlock", onReload)}
       />
 
       {/* R12/C8 — Notify QC CTA. Only renders when the JC is completed

@@ -199,8 +199,9 @@ export function ActionButton({
 // Extends ActionButton with a JC lock-state aware disabled flag. If the
 // JC is operationally locked AND the user CANNOT force-unlock, the
 // button is disabled and the lock reason is surfaced via the title
-// attribute. Force-unlock-capable users (`userMayForceUnlock`) keep the
-// button interactive — the backend is still the authority, but at this
+// attribute. Force-unlock-capable users (`userMayForceUnlock`: the
+// production head only, since 2026-12-17) keep the button interactive —
+// the backend is still the authority, but at this
 // point the user is at least allowed to TRY (e.g. open the dispatch
 // modal, which the server will then 409 if the lock genuinely blocks it).
 

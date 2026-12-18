@@ -1351,8 +1351,9 @@ function JobCard({ jc, onReload }: { jc: JobCardRow; onReload: () => void }) {
 }
 
 // Lock-aware Force-Unlock CTA. Renders nothing unless the row is locked AND the
-// current user may force-unlock. Shared by the table rows, the loose cards, and
-// the grouped-chain stage rows so the prompt + validation flow lives in one place.
+// current user may force-unlock — the production head only, since 2026-12-17
+// (anyone else asks from the card's ⋮ menu or lock banner). Shared by the table
+// rows, the loose cards, and the grouped-chain stage rows.
 function ForceUnlockButton({ row, onReload }: { row: JobCardRow; onReload: () => void }) {
   // W4-MED-3/M10 — pure lock derivation off the context-provided me snapshot.
   const { me } = useUserCtx();
@@ -1366,16 +1367,9 @@ function ForceUnlockButton({ row, onReload }: { row: JobCardRow; onReload: () =>
   const jcId = row.job_card_id;
 
   async function forceUnlock() {
-    // W4-MED-4 — match the detail-page UX: pre-fill empty, validate reason
-    // ≥ 5 chars, alert when the operator cancelled or left it empty so the
-    // CTA doesn't silently no-op.
-    const authority = window.prompt("Force unlock — authority (e.g. plant manager name):", "");
-    if (authority == null) return; // explicit cancel — silent
-    if (!authority.trim()) {
-      window.alert("Authority is required.");
-      return;
-    }
-    const reason = window.prompt("Force unlock — reason:", "");
+    // Same as the detail page: the server records the logged-in user as the
+    // one who unlocked it, so only the reason is asked (≥ 5 chars).
+    const reason = window.prompt("Force unlock — reason (recorded under your name):", "");
     if (reason == null) return; // explicit cancel — silent
     const trimmedReason = reason.trim();
     if (trimmedReason.length < 5) {
@@ -1385,7 +1379,7 @@ function ForceUnlockButton({ row, onReload }: { row: JobCardRow; onReload: () =>
     try {
       const res = await apiFetch(`/api/v1/production/job-cards-v2/${jcId}/force-unlock`, {
         method: "PUT",
-        body: JSON.stringify({ authority: authority.trim(), reason: trimmedReason }),
+        body: JSON.stringify({ reason: trimmedReason }),
       });
       if (!res.ok) {
         const msg = await readApiErrorMessage(res, "Force-unlock failed");
@@ -1399,11 +1393,11 @@ function ForceUnlockButton({ row, onReload }: { row: JobCardRow; onReload: () =>
   }
 
   if (!lock.shouldShowForceUnlock || !canForceUnlock) return null;
-  // Server-side gate is still authoritative; roleAllow keeps the button
-  // interactive for the already-vetted role list.
+  // Server-side gate is still authoritative (production_head, admins don't
+  // count); roleAllow matches it.
   return (
     <LockableButton
-      roleAllow="floor_manager,plant_manager,inventory_manager"
+      roleAllow="production_head"
       variant="danger"
       lockState={{
         isLocked: lock.isLocked,

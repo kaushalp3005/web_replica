@@ -80,22 +80,32 @@ export function lifecycleHint(opts: {
     if (!reason || reason === "awaiting_previous_stage") {
       return {
         title: "Waiting on the previous stage.",
-        body: `${waitingText(opts.upstream)} Then assign a team on the Overview tab and press START.`,
+        body: `${waitingText(opts.upstream)} Then assign a team on the Overview tab, mark the material received and press START.`,
       };
     }
     return {
       title: "Job card is locked.",
-      body: `${words(reason)}. Assign Team and START stay hidden until it is unlocked.`,
+      body: `${words(reason)}. Assign Team, Material received and START stay hidden until it is unlocked.`,
     };
   }
+  // START waits for the material (2026-12-17): a box scanned onto the card, a
+  // received floor requisition or the MATERIAL RECEIVED button marks it.
+  const howReceived = "scan its boxes on the Raw Material tab, receive the floor requisition, or press MATERIAL RECEIVED above";
+  const thenStart = "Then press START to enable Output, Accounting, Quality and Remarks.";
   if (status === "unlocked") {
     return {
       title: "Job card not started.",
-      body: "Assign a team on the Overview tab, then press START to enable Output, Accounting, Quality and Remarks.",
+      body: `Assign a team on the Overview tab and mark the material received (${howReceived}). ${thenStart}`,
+    };
+  }
+  if (status === "assigned") {
+    return {
+      title: "Material not received yet.",
+      body: `${howReceived[0].toUpperCase()}${howReceived.slice(1)}. ${thenStart}`,
     };
   }
   return {
-    title: "Job card not started.",
+    title: "Material received.",
     body: "Press START above to enable Output, Accounting, Quality and Remarks.",
   };
 }
