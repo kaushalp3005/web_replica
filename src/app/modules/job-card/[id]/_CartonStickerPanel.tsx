@@ -1,8 +1,8 @@
 "use client";
 
 // Boxes printing tab, packing (FG) cards of a customer with a carton sticker
-// format (DMart, Del Monte): print one 101.6 mm square sticker per shipper carton, each
-// with its own QR.
+// format (DMart, Del Monte, Apollo): print one sticker per shipper carton (101.6 mm
+// square; 101.6 x 50.8 mm for Apollo), each with its own QR.
 //
 // The article's sticker data (name as printed, MRP, packets per carton, shelf
 // life, importer / EAN) comes from the carton label master (Production →
@@ -23,7 +23,7 @@ import {
   type CartonBox, type JobCardCartonLabel,
 } from "@/lib/carton-labels";
 import { useHasPermission } from "@/lib/user";
-import { cartonSticker, expiryYmd, fmtDmy, istTodayYmd, money, netLine } from "./cartonLabel";
+import { cartonSticker, expiryYmd, fmtDmy, istTodayYmd, money, netLine, stickerHeightMm, STICKER_MM } from "./cartonLabel";
 
 const input =
   "w-full h-8 max-sm:h-10 px-2 text-[13px] rounded-[2px] bg-white border border-[var(--aws-border-strong)] outline-none " +
@@ -158,6 +158,7 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
   }
 
   const list = printed ?? [];
+  const size = `${STICKER_MM} × ${label ? stickerHeightMm(label.label_format) : STICKER_MM} mm`;
   const shown = showAll ? list : list.slice(0, SHOWN);
 
   return (
@@ -166,7 +167,7 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
         <h3 className="text-[14px] font-bold text-[var(--text-primary)]">
           Carton stickers{data?.customer_label ? ` — ${data.customer_label}` : ""}
         </h3>
-        <span className="text-[11px] text-[var(--text-muted)]">101.6 × 101.6 mm, one per carton, each with its own QR</span>
+        <span className="text-[11px] text-[var(--text-muted)]">{size}, one per carton, each with its own QR</span>
       </div>
 
       {loadErr ? (
@@ -247,7 +248,7 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
           ) : null}
           <p className="mt-2 text-[11px] text-[var(--text-muted)]">
             Each carton is saved to this job card as a box when its sticker prints; its QR is that box. Set the printer&apos;s
-            label stock to 101.6 × 101.6 mm and print at 100% scale.
+            label stock to {size} and print at 100% scale.
           </p>
 
           <div className="mt-4">

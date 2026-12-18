@@ -1,18 +1,22 @@
 "use client";
 
 // Prints the customer carton stickers (cartonLabel.ts) for a packing card: one
-// 101.6 mm x 101.6 mm sticker per carton, one per page, each with its own QR —
+// sticker per carton (101.6 mm square; 101.6 x 50.8 mm for Apollo), one per
+// page, each with its own QR —
 // the carton's box id (sfg_box item_type 'fg', minted on the server). Printed
 // through the same hidden-iframe print as the box labels
-// (_qrStickerPrint.printHtml). The printer's label stock must be set to
-// 101.6 x 101.6 mm, printed at 100% scale.
+// (_qrStickerPrint.printHtml). The printer's label stock must be set to the
+// sticker's size, printed at 100% scale.
 //
 // Text is measured here on a canvas with the font the sticker prints in, so a
 // name too long for its slot is squeezed to fit rather than cut. Loaded only
 // when someone prints (the artwork modules are ~50 KB each).
 
 import QRCode, { type QRCodeToStringOptions } from "qrcode";
-import { ARIAL_FONT, DMART_MEDIUM_FAMILY, cartonSticker, cartonStickerDocument, cartonStickerSvg, type CartonLabelData, type CartonPrintInput, type Measure } from "./cartonLabel";
+import {
+  ARIAL_FONT, DMART_MEDIUM_FAMILY, cartonSticker, cartonStickerDocument, cartonStickerSvg, stickerHeightMm,
+  type CartonLabelData, type CartonPrintInput, type Measure,
+} from "./cartonLabel";
 import { FSSAI_LOGO_SVG, HANDLING_ICONS_SVG, STACKING_HEIGHT_SVG } from "./cartonLabelArt";
 import {
   DM_BORDER, DM_CANDOR_LOGO, DM_FSSAI_DEFS, DM_HANDLING_ICONS, DM_STACKING, DM_VEG_MARK,
@@ -73,5 +77,5 @@ export async function printCartonStickers(row: CartonLabelData, cartons: CartonP
     svgs.push(cartonStickerSvg(sticker, measure, ART, qr, fauxMedium));
     if ((i + 1) % 100 === 0) await yieldToMain(); // keep the app responsive at scale
   }
-  await printHtml(cartonStickerDocument(svgs));
+  await printHtml(cartonStickerDocument(svgs, stickerHeightMm(row.label_format)));
 }

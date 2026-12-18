@@ -1,17 +1,19 @@
 "use client";
 
-// Production → Carton Labels — the carton label master (migrations 143, 144).
+// Production → Carton Labels — the carton label master (migrations 143, 144, 151).
 //
 // One row per customer + article: what the shipper-carton sticker printed from
 // a packaging (FG) job card needs that the ERP does not otherwise hold — the
 // name as printed, pack size, packets per carton, MRP, shelf life in months,
 // and for imported dried fruit the importer block, its FSSAI licence, origin
 // and EAN-13; for Del Monte also the "Marketed by" / "Packed at" blocks and the
-// storage lines. Two customers have sticker formats, each on its own tab: DMart
-// (Avenue Supermarts) and Del Monte Foods. A new Del Monte article starts from
-// the Large Medjoul Dates 500 g label (DELMONTE_TEMPLATE) — change what differs.
+// storage lines. Three customers have sticker formats, each on its own tab: DMart
+// (Avenue Supermarts), Del Monte Foods and Apollo Healthco. A new Del Monte
+// article starts from the Large Medjoul Dates 500 g label (DELMONTE_TEMPLATE), a
+// new Apollo one from the Arabian Dates 500 g label (APOLLO_TEMPLATE) — change
+// what differs.
 //
-// "Still to set up" lists articles on DMart job cards / SO lines from the last
+// "Still to set up" lists articles on the customer's job cards / SO lines from the last
 // 180 days with no active row: a packaging card for one of them cannot print
 // its stickers until it is added here. Rows are retired (Active off), never
 // deleted.
@@ -23,7 +25,8 @@ import { useRouter } from "next/navigation";
 import { BackLink } from "@/components/BackLink";
 import { BrandMark } from "@/components/BrandMark";
 import {
-  CARTON_CUSTOMERS, createCartonLabel, DELMONTE_TEMPLATE, LABEL_FORMAT_NAME, listCartonLabels, updateCartonLabel,
+  APOLLO_TEMPLATE, CARTON_CUSTOMERS, createCartonLabel, DELMONTE_TEMPLATE, LABEL_FORMAT_NAME, listCartonLabels,
+  updateCartonLabel,
   type CartonCustomerKey, type CartonLabel, type CartonLabelInput, type CartonLabelList, type LabelFormat,
 } from "@/lib/carton-labels";
 import { useHasPermission, useMe, useRequireAuth, useRequireModuleAccess, useUserInitial } from "@/lib/user";
@@ -115,7 +118,17 @@ const EMPTY_DELMONTE: Draft = {
   storage_text: DELMONTE_TEMPLATE.storage_text,
 };
 
-const emptyFor = (customer: CartonCustomerKey): Draft => (customer === "delmonte" ? EMPTY_DELMONTE : EMPTY);
+/** A new Apollo article: the Arabian Dates 500 g label's pack, packets and shelf life. */
+const EMPTY_APOLLO: Draft = {
+  ...EMPTY,
+  label_format: "apollo",
+  pack_size_g: String(APOLLO_TEMPLATE.pack_size_g),
+  packets_per_carton: String(APOLLO_TEMPLATE.packets_per_carton),
+  shelf_life_months: String(APOLLO_TEMPLATE.shelf_life_months),
+};
+
+const emptyFor = (customer: CartonCustomerKey): Draft =>
+  customer === "delmonte" ? EMPTY_DELMONTE : customer === "apollo" ? EMPTY_APOLLO : EMPTY;
 
 function draftOf(r: CartonLabel): Draft {
   const s = (v: string | number | null) => (v == null ? "" : String(v));
@@ -156,6 +169,21 @@ function draftForArticle(article: string, customer: CartonCustomerKey): Draft {
       packets_per_carton: packets ? packets[1] : EMPTY_DELMONTE.packets_per_carton,
     };
   }
+  if (customer === "apollo") {
+    // "Apollo Life Arabian Dates 500g" prints as "ARABIAN DATES 500g".
+    const product = article
+      .replace(/\bapollo(\s+life)?\b/i, "")
+      .replace(/\s*(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams?)\b.*$/i, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toUpperCase();
+    return {
+      ...EMPTY_APOLLO,
+      fg_sku_name: article,
+      name_on_label: g ? `${product} ${g[1]}g` : product,
+      pack_size_g: g ? g[1] : EMPTY_APOLLO.pack_size_g,
+    };
+  }
   const name = article.replace(/\s*\(\d{6,}\)\s*$/, "").replace(/\s*(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams?)\b\s*$/i, "").trim();
   return {
     ...EMPTY,
@@ -179,6 +207,9 @@ function toInput(d: Draft): { body?: CartonLabelInput; error?: string } {
   const imported = d.label_format === "imported";
   const delmonte = d.label_format === "delmonte";
   const withImporter = imported || delmonte;
+  if (d.label_format === "apollo" && d.name_on_label.trim().includes("\n")) {
+    return { error: "The name fits on one line of the Apollo sticker." };
+  }
   if (delmonte) {
     const tooLong = ([["name_on_label", "The title"], ["marketer_address", "The marketer's address"],
       ["packer_address", "The packing unit's address"], ["importer_address", "The importer's address"],
@@ -217,6 +248,7 @@ function LabelForm({ editing, initial, customer, canSave, onSaved, onCancel }: {
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
   const imported = d.label_format === "imported";
   const delmonte = d.label_format === "delmonte";
+  const noMrp = imported || delmonte || d.label_format === "apollo";
   const formats = CARTON_CUSTOMERS.find((c) => c.key === customer)?.formats ?? [];
   const area = `${INPUT} h-16 max-sm:h-20 py-1`;
   // One "name / two-line address / FSSAI licence" block of the Del Monte sticker.
@@ -281,7 +313,7 @@ function LabelForm({ editing, initial, customer, canSave, onSaved, onCancel }: {
         <label className={FIELD}>Shelf life (months) — use-by = packing date + this − 1 day
           <input className={INPUT} inputMode="numeric" value={d.shelf_life_months} onChange={(e) => set("shelf_life_months", e.target.value)} />
         </label>
-        <label className={FIELD}>MRP per packet (₹){imported || delmonte ? " — not printed on this layout" : ""}
+        <label className={FIELD}>MRP per packet (₹){noMrp ? " — not printed on this layout" : ""}
           <input className={INPUT} inputMode="decimal" value={d.mrp} onChange={(e) => set("mrp", e.target.value)} />
         </label>
         {delmonte ? (

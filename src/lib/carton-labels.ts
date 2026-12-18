@@ -4,13 +4,15 @@
 // One row per customer + article: what a shipper-carton sticker prints that the
 // ERP does not otherwise know (name as printed, pack size, packets per carton,
 // MRP, shelf life in months, the importer / marketer / packer blocks, storage,
-// EAN). Two customers have sticker formats: DMart and Del Monte (migration 144).
+// EAN). Three customers have sticker formats: DMart, Del Monte (migration 144)
+// and Apollo Healthco (migration 151).
 
 import { apiFetch, readApiErrorMessage } from "@/lib/auth";
 
-export type LabelFormat = "dmart_brand" | "imported" | "delmonte";
+export type LabelFormat = "dmart_brand" | "imported" | "delmonte" | "apollo";
 
 export const LABEL_FORMAT_NAME: Record<LabelFormat, string> = {
+  apollo: "Apollo (4 × 2 in white label)",
   delmonte: "Del Monte (Candor-packed)",
   dmart_brand: "DMart brand (Healthy Choice / Premia)",
   imported: "Imported dried fruit (Candor)",
@@ -64,7 +66,7 @@ export type JobCardCartonLabel = {
   customer_key: string | null;
   customer_label: string | null;
   label: CartonLabel | null;
-  /** no_format_for_customer: not DMart. article_not_set_up: no master row.
+  /** no_format_for_customer: no sticker format for this customer. article_not_set_up: no master row.
    *  master_not_installed: the server's database lacks migration 143. */
   reason: "no_format_for_customer" | "article_not_set_up" | "master_not_installed" | null;
 };
@@ -158,7 +160,7 @@ export async function updateCartonLabel(labelId: number, patch: Partial<CartonLa
 }
 
 // ── Customers with a sticker format ──────────────────────────────────────────
-export type CartonCustomerKey = "dmart" | "delmonte";
+export type CartonCustomerKey = "dmart" | "delmonte" | "apollo";
 
 export type CartonCustomer = {
   key: CartonCustomerKey;
@@ -174,7 +176,18 @@ export const CARTON_CUSTOMERS: CartonCustomer[] = [
     pattern: /avenue\s*super\s*marts?|\bd\s*-?\s*mart\b/i },
   { key: "delmonte", label: "Del Monte Foods", formats: ["delmonte"],
     pattern: /\bdel\s*-?\s*monte\b/i },
+  // "APOLLO HEALTHCO LIMITED" on SOs.
+  { key: "apollo", label: "Apollo Healthco", formats: ["apollo"],
+    pattern: /\bapollo\b/i },
 ];
+
+/** What a new Apollo article starts with: the Arabian Dates 500 g carton's
+ *  label (photo, 18 Dec 2026) — 24 packets, 9 months. */
+export const APOLLO_TEMPLATE = {
+  pack_size_g: 500,
+  packets_per_carton: 24,
+  shelf_life_months: 9,
+} as const;
 
 /** Which customer's carton sticker a job card prints, from its customer name. */
 export function cartonCustomerOf(customerName: string | null | undefined): CartonCustomer | null {

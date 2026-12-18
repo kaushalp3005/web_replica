@@ -1,6 +1,7 @@
 // node "src/app/modules/job-card/[id]/cartonLabel.test.ts"
 import {
-  cartonSticker, cartonStickerDocument, cartonStickerSvg, dmartBrandStickerSvg, ean13Modules, ean13Svg, ean13Valid,
+  apolloStickerSvg, cartonSticker, cartonStickerDocument, cartonStickerSvg, dmartBrandStickerSvg, ean13Modules, ean13Svg, ean13Valid,
+  stickerHeightMm,
   fmtDmy, importedStickerSvg, istTodayYmd, money, netLine, trimNum, expiryYmd,
   type CartonLabelData, type Measure,
 } from "./cartonLabel.ts";
@@ -239,6 +240,47 @@ const longTitle = cartonStickerSvg(cartonSticker({ ...MEDJOUL, name_on_label: "R
   { batchNo: "B", packingYmd: "2026-07-14", packets: 24 }), measure, dmArt, null);
 check("a long title is squeezed to the title width, not cut", /textLength="51.00"[^>]*>ROYAL ARABIAN ZAHIDI DATES</.test(longTitle), true);
 check("a short one is left alone", /textLength[^>]*>450g</.test(longTitle), false);
+
+// ── Apollo (photo of the Arabian Dates 500 g carton label, 18 Dec 2026) ─────
+const ARABIAN: CartonLabelData = {
+  label_format: "apollo", name_on_label: "ARABIAN DATES 500g", pack_size_g: 500, packets_per_carton: 24,
+  mrp: null, shelf_life_months: 9, importer_name: null, importer_address: null, importer_fssai: null,
+  country_of_origin: null, ean_code: null,
+};
+check("Apollo net quantity, as printed", netLine("apollo", 500, 24), "NET QTY : 24 NOS* 500 = 12KG");
+check("Apollo part carton", netLine("apollo", 500, 13), "NET QTY : 13 NOS* 500 = 6.5KG");
+const ap = cartonSticker(ARABIAN, { batchNo: "JL15", packingYmd: "2026-12-15", packets: 24, boxId: "91234567-3" });
+check("the photo's dates: 15/12/2026 + 9 months − 1 day = 14/09/2027", [ap.packingDate, ap.useBy], ["15/12/2026", "14/09/2027"]);
+check("no EAN or MRP needed, none carried", [ap.ean, ap.mrpEach], [null, null]);
+check("even a stray EAN on the row is not carried", cartonSticker({ ...ARABIAN, ean_code: "123" },
+  { batchNo: "JL15", packingYmd: "2026-12-15", packets: 24 }).ean, null);
+check("Apollo stickers are 4 × 2 in, the others 4 × 4", [stickerHeightMm("apollo"), stickerHeightMm("delmonte"), stickerHeightMm("dmart_brand")],
+  [50.8, 101.6, 101.6]);
+const apSvg = cartonStickerSvg(ap, measure, art, QR);
+check("cartonStickerSvg picks the Apollo layout", apSvg, apolloStickerSvg(ap, measure, QR));
+check("101.6 × 50.8 mm", apSvg.includes('width="101.6mm" height="50.8mm" viewBox="0 0 101.6 50.8"'), true);
+for (const t of [">ARABIAN DATES 500g<", ">BATCH NO<", ">JL15<", ">PKG. DATE<", ">15/12/2026<", ">EXP. DATE<", ">14/09/2027<",
+  ">NET QTY : 24 NOS* 500 = 12KG<"]) {
+  check(`Apollo sticker prints "${t}"`, apSvg.includes(t), true);
+}
+check("three colons lined up at one x", (apSvg.match(/matrix\(0\.7 0 0 1 32\.4 [\d.]+\)"[^>]*>:</g) ?? []).length, 3);
+check("five lines on their baselines, bold, condensed to 70 %",
+  ["10.3", "18.4", "26.5", "34.6", "42.7"].every((y) => new RegExp(`matrix\\(0\\.7 0 0 1 3 ${y.replace(".", "\\.")}\\)" font-size="7.4" font-weight="bold"`).test(apSvg)), true);
+check("veg mark top right, green", [apSvg.includes('<rect x="88.4" y="2.6" width="8" height="8" fill="#fff" stroke="#008000"'),
+  apSvg.includes('<circle cx="92.4" cy="6.6" r="2.1" fill="#008000"/>')], [true, true]);
+check("the carton's QR under the veg mark, above the NET QTY line",
+  apSvg.includes('<svg x="74.4" y="12.6" width="22" height="22" '), true);
+check("QR ends 2.8 mm above the NET QTY capitals (42.7 − 0.716 × 7.4), its quiet zone besides",
+  Number((42.7 - 0.716 * 7.4 - (12.6 + 22)).toFixed(1)), 2.8);
+check("no MRP, barcode or NON RETAIL line", [apSvg.includes("M.R.P"), apSvg.includes("<rect x=\"7."), apSvg.includes("NON RETAIL")],
+  [false, false, false]);
+check("no QR without a box id", apolloStickerSvg({ ...ap, boxId: null }, measure, QR).includes('<svg x="74.4"'), false);
+const longBatch = apolloStickerSvg({ ...ap, batchNo: "BATCH-2026-12-15-LINE-4-SHIFT-B" }, measure, QR);
+check("a long batch no. is squeezed to stop short of the QR", /textLength="(\d+\.\d+)"[^>]*>BATCH-2026/.test(longBatch)
+  && Number(/textLength="(\d+\.\d+)"[^>]*>BATCH-2026/.exec(longBatch)![1]) * 0.7 <= 74.4 - 1.5 - 34.6 + 0.01, true);
+const apDoc = cartonStickerDocument([apSvg], stickerHeightMm("apollo"));
+check("Apollo print document is 101.6 × 50.8 mm pages",
+  [apDoc.includes("@page{size:101.6mm 50.8mm;margin:0}"), apDoc.includes(".pg{width:101.6mm;height:50.8mm;")], [true, true]);
 
 if (failures) { console.error(`${failures} failure(s)`); process.exit(1); }
 console.log("cartonLabel: all checks passed");

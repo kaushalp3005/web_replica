@@ -1,5 +1,6 @@
 // Customer carton stickers, printed from a job card's packaging (FG) card —
-// one 101.6 mm x 101.6 mm (4 in x 4 in) sticker per shipper carton.
+// one sticker per shipper carton: 101.6 mm x 101.6 mm (4 in x 4 in), or
+// 101.6 mm x 50.8 mm (4 in x 2 in) for Apollo.
 //
 // What goes on them comes from the carton label master (Production → Carton
 // Labels, migration 143) plus three things typed at print: the batch number,
@@ -25,6 +26,12 @@
 //                positions as the BarTender original (101.5 x 102.6 mm) —
 //                importer block with its FSSAI licence, origin, net quantity,
 //                batch / dates, EAN-13, handling symbols. No MRP.
+//   apollo       Apollo Healthco's cartons (18 Dec 2026 photo of the Arabian
+//                Dates 500 g carton): the plain white 4 x 2 in label on their
+//                printed carton — the name, BATCH NO, PKG. DATE, EXP. DATE,
+//                "NET QTY : 24 NOS* 500 = 12KG" in condensed bold capitals and
+//                the veg mark top right. The carton's QR goes in the empty
+//                right half, under the veg mark.
 //
 // Every carton is a box (sfg_box item_type 'fg', minted by the server when it
 // prints) and its sticker carries that box id as a QR — bottom right beside the
@@ -41,8 +48,15 @@
 // `measure` function (a canvas in the browser) so this stays testable in node.
 
 export const STICKER_MM = 101.6;
+/** Apollo's sticker is half as tall: 4 in x 2 in. */
+export const APOLLO_HEIGHT_MM = 50.8;
 
-export type LabelFormat = "dmart_brand" | "imported" | "delmonte";
+export type LabelFormat = "dmart_brand" | "imported" | "delmonte" | "apollo";
+
+/** The sticker's height for a layout (all are 101.6 mm wide). */
+export function stickerHeightMm(format: LabelFormat): number {
+  return format === "apollo" ? APOLLO_HEIGHT_MM : STICKER_MM;
+}
 
 /** The master row fields the sticker uses (lib/carton-labels CartonLabel). */
 export type CartonLabelData = {
@@ -194,12 +208,14 @@ export function trimNum(v: number): string {
 }
 
 /** "Net Weight : 100 g x 50 packets = 5 kg" (DMart) / "NET QUANTITY : 24Nos. *
- *  100g = 2.4kg" (imported) / "NET QUANTITY : 16 Nos. × 500 g = 8 kg" (Del Monte). */
+ *  100g = 2.4kg" (imported) / "NET QUANTITY : 16 Nos. × 500 g = 8 kg" (Del Monte)
+ *  / "NET QTY : 24 NOS* 500 = 12KG" (Apollo). */
 export function netLine(format: LabelFormat, packG: number, packets: number): string {
   // Whole grams first: 12.5 g x 3 is 37.5 g, and 0.0375 as a float rounds down.
   const kg = trimNum(Math.round(packG * packets) / 1000);
   if (format === "dmart_brand") return `Net Weight : ${trimNum(packG)} g x ${packets} packets = ${kg} kg`;
   if (format === "delmonte") return `NET QUANTITY : ${packets} Nos. × ${trimNum(packG)} g = ${kg} kg`;
+  if (format === "apollo") return `NET QTY : ${packets} NOS* ${trimNum(packG)} = ${kg}KG`;
   return `NET QUANTITY : ${packets}Nos. * ${trimNum(packG)}g = ${kg}kg`;
 }
 
@@ -289,7 +305,7 @@ export function cartonSticker(row: CartonLabelData, input: CartonPrintInput): Ca
     if (row.mrp == null || !(Number(row.mrp) > 0)) throw new Error("This article has no MRP in the carton label master.");
     mrpEach = money(Number(row.mrp));
     mrpTotal = money(Number(row.mrp) * packets);
-  } else if (!ean13Valid(row.ean_code)) {
+  } else if (row.label_format !== "apollo" && !ean13Valid(row.ean_code)) {
     throw new Error("This article's EAN in the carton label master is not a valid EAN-13.");
   }
   const marketer = block(row.marketer_name, row.marketer_address, row.marketer_fssai);
@@ -315,7 +331,8 @@ export function cartonSticker(row: CartonLabelData, input: CartonPrintInput): Ca
     importerAddress: address.length > 2 ? [address[0], address.slice(1).join(" ")] : address,
     importerFssai: row.importer_fssai?.trim() || null,
     countryOfOrigin: row.country_of_origin?.trim() || null,
-    ean: row.ean_code ?? null,
+    // Apollo's sticker has no barcode.
+    ean: row.label_format === "apollo" ? null : row.ean_code ?? null,
     titleLines: lines(row.name_on_label, 2),
     marketer,
     packer,
@@ -374,11 +391,11 @@ function text(t: string, o: TextOpts, measure: Measure): string {
   return `<text ${at} font-size="${o.size}"${weight}${anchor}${fit}${stroke}>${esc(t)}</text>`;
 }
 
-function svgOpen(family: string = ARIAL_FONT): string {
+function svgOpen(family: string = ARIAL_FONT, height: number = STICKER_MM): string {
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" class="sticker" width="${STICKER_MM}mm" height="${STICKER_MM}mm" ` +
-    `viewBox="0 0 ${STICKER_MM} ${STICKER_MM}" font-family="${esc(family)}">` +
-    `<rect width="${STICKER_MM}" height="${STICKER_MM}" fill="#fff"/>`
+    `<svg xmlns="http://www.w3.org/2000/svg" class="sticker" width="${STICKER_MM}mm" height="${height}mm" ` +
+    `viewBox="0 0 ${STICKER_MM} ${height}" font-family="${esc(family)}">` +
+    `<rect width="${STICKER_MM}" height="${height}" fill="#fff"/>`
   );
 }
 
@@ -507,6 +524,7 @@ export function importedStickerSvg(s: CartonSticker, measure: Measure, art: Stic
 export function cartonStickerSvg(s: CartonSticker, measure: Measure, art: StickerArt, qrSvg: string | null = null,
   fauxMedium = true): string {
   if (s.format === "dmart_brand") return dmartBrandStickerSvg(s, measure, qrSvg, fauxMedium);
+  if (s.format === "apollo") return apolloStickerSvg(s, measure, qrSvg);
   if (s.format === "delmonte") {
     if (!art.delmonte) throw new Error("The Del Monte sticker artwork did not load.");
     return delmonteStickerSvg(s, measure, art.delmonte, qrSvg);
@@ -590,19 +608,65 @@ export function delmonteStickerSvg(s: CartonSticker, measure: Measure, art: Delm
   return out.join("");
 }
 
+// ── Apollo layout ────────────────────────────────────────────────────────────
+// From the photo of the label on Apollo's Arabian Dates 500 g carton (18 Dec
+// 2026): five lines of bold capitals condensed to about 70 % width, the colons
+// of BATCH NO / PKG. DATE / EXP. DATE lined up with the value straight after,
+// and the veg mark top right. The rest of the right half was blank; the
+// carton's QR sits there, under the veg mark and clear of the NET QTY line.
+export const APOLLO_LAYOUT = {
+  left: 3,
+  size: 7.4,              // cap height ≈ 5.3 mm
+  sx: 0.7,
+  baselines: [10.3, 18.4, 26.5, 34.6, 42.7],
+  colonX: 32.4, valueX: 34.6,
+  right: 98.6,            // rightmost a line may run
+  veg: { x: 88.4, y: 2.6, size: 8, stroke: 0.8, r: 2.1 },
+  qr: { x: 74.4, y: 12.6, size: 22 },
+} as const;
+
+/** Apollo carton sticker, 101.6 x 50.8 mm. `qrSvg` is the carton's QR (its box id). */
+export function apolloStickerSvg(s: CartonSticker, measure: Measure, qrSvg: string | null = null): string {
+  const A = APOLLO_LAYOUT;
+  const hasQr = !!(qrSvg && s.boxId);
+  const t = (str: string, x: number, y: number, right: number) =>
+    text(str, { x, y, size: A.size, sx: A.sx, maxW: right - x }, measure);
+  const out = [svgOpen(ARIAL_FONT, APOLLO_HEIGHT_MM)];
+  const v = A.veg;
+  out.push(
+    `<rect x="${v.x}" y="${v.y}" width="${v.size}" height="${v.size}" fill="#fff" stroke="#008000" stroke-width="${v.stroke}"/>` +
+    `<circle cx="${v.x + v.size / 2}" cy="${v.y + v.size / 2}" r="${v.r}" fill="#008000"/>`,
+  );
+  // Name: up to the veg mark. Batch / dates: up to the QR when there is one.
+  out.push(t(s.name, A.left, A.baselines[0], v.x - 2));
+  const rowRight = hasQr ? A.qr.x - 1.5 : A.right;
+  const rows: [string, string][] = [["BATCH NO", s.batchNo], ["PKG. DATE", s.packingDate], ["EXP. DATE", s.useBy]];
+  rows.forEach(([label, value], i) => {
+    const y = A.baselines[i + 1];
+    out.push(t(label, A.left, y, A.colonX - 0.6));
+    out.push(t(":", A.colonX, y, rowRight));
+    out.push(t(value, A.valueX, y, rowRight));
+  });
+  out.push(t(s.netLine, A.left, A.baselines[4], A.right));
+  if (hasQr) out.push(placeArt(qrSvg as string, A.qr.x, A.qr.y, A.qr.size, A.qr.size));
+  out.push("</svg>");
+  return out.join("");
+}
+
 /** The print document: one sticker per page, in the order given (each carton
- *  its own, since each carries its own QR). */
-export function cartonStickerDocument(stickerSvgs: readonly string[]): string {
+ *  its own, since each carries its own QR). `heightMm` is the stickers' height
+ *  (stickerHeightMm of their layout; one print is one article, so one layout). */
+export function cartonStickerDocument(stickerSvgs: readonly string[], heightMm: number = STICKER_MM): string {
   const pages = stickerSvgs.map((svg) => `<div class="pg">${svg}</div>`).join("");
   return (
     `<!doctype html><html><head><meta charset="utf-8"><title>Carton stickers</title><style>` +
-    `@page{size:${STICKER_MM}mm ${STICKER_MM}mm;margin:0}` +
+    `@page{size:${STICKER_MM}mm ${heightMm}mm;margin:0}` +
     `*{margin:0;padding:0;box-sizing:border-box}` +
     `html,body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}` +
-    `.pg{width:${STICKER_MM}mm;height:${STICKER_MM}mm;overflow:hidden;break-after:page;page-break-after:always;` +
+    `.pg{width:${STICKER_MM}mm;height:${heightMm}mm;overflow:hidden;break-after:page;page-break-after:always;` +
     `break-inside:avoid;page-break-inside:avoid}` +
     `.pg:last-child{break-after:auto;page-break-after:auto}` +
-    `.sticker{display:block;width:${STICKER_MM}mm;height:${STICKER_MM}mm}` +
+    `.sticker{display:block;width:${STICKER_MM}mm;height:${heightMm}mm}` +
     `</style></head><body>${pages}</body></html>`
   );
 }
