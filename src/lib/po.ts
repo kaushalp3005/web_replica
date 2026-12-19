@@ -19,7 +19,7 @@ export interface PoListItem {
   narration?: string | null;
   vendor_supplier_name?: string | null;
   consignee_address?: string | null;
-  other_site?: boolean; // for a warehouse outside the user's access: view only
+  other_site?: boolean; // for a warehouse outside the user's access: listed after the user's own
   consignee_site?: string | null; // plant the address is for: W202, A185, A68
   site?: string | null; // the PO's site: the inward's Warehouse, else consignee_site
   supplier_id?: string | null;

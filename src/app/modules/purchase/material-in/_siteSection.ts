@@ -13,9 +13,9 @@
 //
 // Every other location's POs follow, under Pending and Completed. The server
 // (services/po_site_scope.py) puts the ones for a warehouse outside a locked
-// user's access after all the others and marks them other_site: they can be
-// viewed, but not received into or intimated. POs for no warehouse count as the
-// user's.
+// user's access after all the others and marks them other_site; they open,
+// receive and intimate like the user's own (19 Dec 2026). POs for no warehouse
+// count as the user's.
 // Plain .ts with relative imports so node can run the test next to it:
 //
 //     node src/app/modules/purchase/material-in/_siteSection.test.ts

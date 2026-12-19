@@ -137,7 +137,8 @@ export function MaterialInList(props: MaterialInListProps): React.JSX.Element {
   // ── Site section: which consignee sites it shows ───────────────────────────
   // The warehouses in the user's access (admins and unlocked users: all). With
   // several, the user picks one or all; the pick is remembered per browser.
-  // Other warehouses' POs come after the user's own, view only (po_site_scope).
+  // Other warehouses' POs come after the user's own, open to work on like
+  // theirs (po_site_scope).
   const { isAdmin, warehouses } = useUserScope();
   const everySite = seesEverySite(isAdmin, warehouses);
   const choices = siteChoices(isAdmin, warehouses);
@@ -1259,14 +1260,13 @@ function ArticlesSummary({
 // ── Action buttons (view + send — no delete) ──────────────────────────────────
 
 function ActionBtns({
-  onToggle, onSend, onInward, isOpen, canSend, viewOnly,
+  onToggle, onSend, onInward, isOpen, canSend,
 }: {
   onToggle: () => void;
   onSend: () => void;
   onInward: () => void;
   isOpen: boolean;
   canSend: boolean;
-  viewOnly: boolean; // another warehouse's PO
 }) {
   return (
     <div className="flex items-center gap-1">
@@ -1286,25 +1286,19 @@ function ActionBtns({
         </svg>
       </button>
       {/* Inward (right arrow) — open box-wise receiving for this transaction */}
-      {viewOnly ? (
-        <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap" title="This PO is for another warehouse">
-          View only
-        </span>
-      ) : (
-        <button
-          type="button"
-          onClick={onInward}
-          title="Open inward entry"
-          aria-label="Open inward entry"
-          className="p-1 rounded hover:bg-[#eaf0fb] text-[var(--text-secondary)] hover:text-[#2c5fa8]"
-        >
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-            <line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" />
-          </svg>
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={onInward}
+        title="Open inward entry"
+        aria-label="Open inward entry"
+        className="p-1 rounded hover:bg-[#eaf0fb] text-[var(--text-secondary)] hover:text-[#2c5fa8]"
+      >
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          <line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" />
+        </svg>
+      </button>
       {/* Send intimation — gated on material_in/point/create */}
-      {canSend && !viewOnly ? (
+      {canSend ? (
         <button
           type="button"
           onClick={onSend}
@@ -1535,7 +1529,7 @@ function MaterialInTableRow({
           </div>
         </td>
         <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
-          <ActionBtns onToggle={onToggle} onSend={onSend} onInward={onInward} isOpen={isOpen} canSend={canSend} viewOnly={row.other_site === true} />
+          <ActionBtns onToggle={onToggle} onSend={onSend} onInward={onInward} isOpen={isOpen} canSend={canSend} />
         </td>
       </tr>
       {isOpen ? (
@@ -1615,7 +1609,7 @@ function MaterialInMobileCard({
         </div>
         {/* Actions */}
         <div className="shrink-0">
-          <ActionBtns onToggle={onToggle} onSend={onSend} onInward={onInward} isOpen={isOpen} canSend={canSend} viewOnly={row.other_site === true} />
+          <ActionBtns onToggle={onToggle} onSend={onSend} onInward={onInward} isOpen={isOpen} canSend={canSend} />
         </div>
       </div>
       {/* Expanded detail */}
