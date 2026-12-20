@@ -63,7 +63,7 @@ export const NOICE_HEIGHT_MM = 170;
 
 export type LabelFormat = "dmart_brand" | "imported" | "delmonte" | "apollo"
   | "trent_mrp" | "trent_loose" | "copack" | "candor_own" | "bulk" | "compact" | "more_munchin" | "hoh_loose"
-  | "delmonte_wholesale" | "eatrite" | "noice";
+  | "delmonte_wholesale" | "eatrite" | "noice" | "importer_text" | "ship_to";
 
 /** The sticker's height for a layout (all are 101.6 mm wide). */
 export function stickerHeightMm(format: LabelFormat): number {
@@ -260,6 +260,8 @@ export function netLine(format: LabelFormat, packG: number, packets: number): st
     case "delmonte_wholesale": return `${packets} N x ${weightText(packG, "")} = ${total}`;
     case "eatrite": return `NET QTY. : ${packets}Nos. x ${weightText(packG, "")}: ${weightText(packG * packets, "")}`;
     case "noice": return `${packets} NOS X ${weightText(packG, "")} = ${weightText(packG * packets, "")}`;
+    case "importer_text": return `NET WEIGHT: ${total}`;
+    case "ship_to": return total;   // not printed: the label carries only the address
     default: return `NET QUANTITY : ${packets}Nos. * ${trimNum(packG)}g = ${kg}kg`;
   }
 }
@@ -376,6 +378,8 @@ export function cartonSticker(row: CartonLabelData, input: CartonPrintInput): Ca
     needs("packed-by block", !!packer);
   }
   if (["trent_mrp", "copack", "hoh_loose"].includes(row.label_format)) needs("marketed-by block", !!marketer);
+  if (row.label_format === "ship_to") needs("ship-to company and address", !!marketer && marketer.address.length > 0);
+  if (row.label_format === "importer_text") needs("importer block", !!(row.importer_name ?? "").trim());
   if (row.label_format === "delmonte" && (!marketer || !packer)) {
     throw new Error("This article's \"Marketed by\" or \"Packed at\" block is empty in the carton label master.");
   }

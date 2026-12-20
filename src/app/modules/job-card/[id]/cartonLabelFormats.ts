@@ -11,6 +11,8 @@
 //   compact       F03  four-line sticker                   101.6 x 50.8
 //   more_munchin  F04  More Munch In sticker               101.6 x 50.8
 //   hoh_loose     F10  Handful of Health loose, Code 128   101.6 x 101.6
+//   importer_text F09  importer's all-text label           101.6 x 101.6
+//   ship_to       F06  delivery-address label              101.6 x 101.6
 //   delmonte_wholesale F11, eatrite F12 (100 x 100 artwork centred on the
 //                 101.6 stock), noice F13 (100 x 170 artwork on 101.6 x 170)
 //
@@ -447,6 +449,87 @@ export function hohLooseStickerSvg(s: CartonSticker, measure: Measure, art: Stic
   return out.join("");
 }
 
+// ── Importer's all-text label (F09): 101.5 x 102.6 original ─────────────────
+const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+
+/** dd/mm/yyyy → "APR/2026"; `plusDays` first (the use-by is the day BEFORE the
+ *  expiry month starts counting: 14/10/2027 and 30/09/2027 + 1 are both OCT). */
+export function monthYear(dmy: string, plusDays = 0): string {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dmy);
+  if (!m) return "";
+  const t = new Date(Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1]) + plusDays));
+  return `${MONTHS[t.getUTCMonth()]}/${t.getUTCFullYear()}`;
+}
+
+export const IMPORTER_NO_CLAIM = ["NO CLAIM SHALL BE ENTERTAINED AFTER 7 DAYS OF", "RECEIPT OF PRODUCT"];
+
+/** The label of imported goods sold on in their import carton: every line
+ *  plain text, Arial bold 9 pt, one under the other; production and expiry as
+ *  month / year, as the importer prints them. QR on the right, beside the
+ *  batch and date lines. */
+export function importerTextStickerSvg(s: CartonSticker, measure: Measure, qrSvg: string | null = null): string {
+  const hasQr = !!(qrSvg && s.boxId);
+  const SIZE = 3.18, STEP = 3.85, LEFT = 2.9;
+  const out = [svgOpen()];
+  out.push(text('"NON-RETAIL CONTAINER"', { x: 48.2, y: CY(11.2), size: SIZE, anchor: "middle", maxW: 90 }, measure));
+  let y = 18.9;
+  const line = (str: string, right = 98.6) => {
+    out.push(text(str, { x: LEFT, y: CY(y), size: SIZE, maxW: right - LEFT }, measure));
+    y += STEP;
+  };
+  line(s.name);
+  if (s.ingredients) line(`INGREDIENTS: ${s.ingredients}`);
+  s.storageLines.forEach((l) => line(l));
+  // The four lines beside the QR stop short of it.
+  y = Math.max(y + STEP, 38.2);
+  const beside = hasQr ? 78.5 : 98.6;
+  line(s.netLine, beside);
+  line(`BATCH NO.: ${s.batchNo}`, beside);
+  line(`PRODUCTION DATE: ${monthYear(s.packingDate)}`, beside);
+  line(`EXPIRY DATE: ${monthYear(s.useBy, 1)}`, beside);
+  y = Math.max(y + STEP, 57.2);
+  if (s.marketer) line(`PRODUCED BY: ${[s.marketer.name, ...s.marketer.address].join(", ")}`);
+  if (s.countryOfOrigin) line(`PRODUCT OF ${s.countryOfOrigin}`);
+  if (s.importer) {
+    line(`IMPORTED BY: ${s.importer.name}`);
+    s.importer.address.forEach((l) => line(l));
+    if (s.importer.fssai) line(`FSSAI LIC.NO. ${s.importer.fssai}`);
+  }
+  IMPORTER_NO_CLAIM.forEach((l) => line(l));
+  out.push(qr(qrSvg, s, 80.9, CY(35.3), 15.6));
+  out.push("</svg>");
+  return out.join("");
+}
+
+// ── Ship-to address label (F06): 101.6 x 101.6 ───────────────────────────────
+/** Delivery address: the person, the trade name, the phone number, the company
+ *  (underlined) and its address. Nothing about the goods. QR on the right,
+ *  beside the consignee lines. */
+export function shipToStickerSvg(s: CartonSticker, measure: Measure, qrSvg: string | null = null): string {
+  const hasQr = !!(qrSvg && s.boxId);
+  const out = [svgOpen()];
+  const t = (str: string, x: number, y: number, size: number, sx: number, right: number) =>
+    text(str, { x, y, size, sx, maxW: right - x }, measure);
+  out.push(t(s.name, 9.2, 30.2, 6.5, 1.32, 96));
+  const beside = hasQr ? 76.5 : 96;
+  if (s.packerCaption) out.push(t(s.packerCaption, 10.3, 39.2, 5.64, 0.84, beside));
+  if (s.articleNo) out.push(t(s.articleNo, 10.2, 45.9, 4.23, 1.2, beside));
+  if (s.marketer) {
+    const company = wrap(s.marketer.name, 66, 5.64, 0.76, measure, 2);
+    company.forEach((l, i) => {
+      const y = [56.2, 62.8][i];
+      const w = Math.min(measure(l, 5.64, true) * 0.76, beside - 8.2);
+      out.push(t(l, 8.2, y, 5.64, 0.76, beside));
+      out.push(`<rect x="8.2" y="${(y + 0.7).toFixed(2)}" width="${w.toFixed(2)}" height="0.5" fill="#000"/>`);
+    });
+    // The address as typed, a line of the sticker per line (four fit).
+    s.marketer.address.slice(0, 4).forEach((l, i) => out.push(t(l, 7.4, [71.1, 77.7, 84.4, 91.0][i], 5.64, 0.88, 96)));
+  }
+  out.push(qr(qrSvg, s, 79.4, 40.7, 15.7));
+  out.push("</svg>");
+  return out.join("");
+}
+
 // ── The three artworks (F11, F12, F13) ───────────────────────────────────────
 // Positions are the PDFs' own (mm from the artwork's top-left corner); the 100 mm
 // wide artwork is centred on the 101.6 mm stock.
@@ -530,6 +613,8 @@ export function stickerSvg(s: CartonSticker, measure: Measure, art: StickerArt, 
     case "delmonte_wholesale": return delmonteWholesaleStickerSvg(s, measure, qrSvg);
     case "eatrite": return eatriteStickerSvg(s, measure, qrSvg);
     case "noice": return noiceStickerSvg(s, measure, qrSvg);
+    case "importer_text": return importerTextStickerSvg(s, measure, qrSvg);
+    case "ship_to": return shipToStickerSvg(s, measure, qrSvg);
     default: return cartonStickerSvg(s, measure, art, qrSvg, fauxMedium);
   }
 }

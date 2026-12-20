@@ -8,7 +8,7 @@ import {
 } from "./cartonLabel.ts";
 import {
   CANDOR_COMPLAINTS, HOH_ALLERGY, bigArtDefs, code128Svg, code128Values, code128Widths, isBigArtFormat, stickerSvg, wrap,
-  C128_PATTERNS,
+  C128_PATTERNS, IMPORTER_NO_CLAIM, monthYear,
 } from "./cartonLabelFormats.ts";
 
 const C128_WIDTHS = C128_PATTERNS.map((p) => [...p].reduce((a, c) => a + Number(c), 0));
@@ -454,6 +454,34 @@ check("no shared artwork, no extra svg", cartonStickerDocument([co], 50.8).inclu
 check("stickerSvg falls back to the four older layouts", stickerSvg(ap, measure, art, QR), apolloStickerSvg(ap, measure, QR));
 check("wrap: greedy, at most n lines, the rest joins the last", [wrap("aaa bbb ccc ddd", 4.3, 1, 1, measure, 3), wrap("aaa bbb ccc ddd", 4.3, 1, 1, measure, 2), wrap("aaa", 1, 1, 1, measure, 2)],
   [["aaa bbb", "ccc ddd"], ["aaa bbb", "ccc ddd"], ["aaa"]]);
+
+// ── Ship-to (002) and importer (081) labels (migration 155) ─────────────────
+const PECAN: CartonLabelData = { ...C_BASE, label_format: "importer_text", name_on_label: "HABIT PECAN MAMMOTH HALVES DR", pack_size_g: 10000,
+  packets_per_carton: 1, shelf_life_months: 18, ingredients: "PECAN", country_of_origin: "USA",
+  storage_text: "ALLERGEN: CONTAINS NUTS (PECAN)\nPROPRIETARY FOOD: 4.1.2.2 DRIED FRUITS, NUTS AND SEEDS",
+  marketer_name: "CHASE PECAN LP, TEXAS 76877.", importer_name: "FRUNUTS EXIM LLP", importer_fssai: "10018022007196",
+  importer_address: "F59 APMC MARKET NO.1, PHASE II, SECTOR 19, VASHI INDIA.\nCONTACT CUSTOMER CARE EXECUTIVE ON:\n+91 9930332333 OR EMAIL: atc@theatco.com\nor above mentioned address in case of complaints or feedback" };
+check("month / year, as the importer prints dates", [monthYear("15/04/2026"), monthYear("14/10/2027", 1), monthYear("30/09/2027", 1), monthYear("31/12/2026", 1), monthYear("x")],
+  ["APR/2026", "OCT/2027", "OCT/2027", "JAN/2027", ""]);
+const pecan = stickerSvg(at(PECAN, "2026-04-15", 1, "031625"), measure, art, QR);
+check("importer label = label 081, line for line", ['>&quot;NON-RETAIL CONTAINER&quot;<', ">HABIT PECAN MAMMOTH HALVES DR<", ">INGREDIENTS: PECAN<",
+  ">ALLERGEN: CONTAINS NUTS (PECAN)<", ">PROPRIETARY FOOD: 4.1.2.2 DRIED FRUITS, NUTS AND SEEDS<", ">NET WEIGHT: 10 kg<", ">BATCH NO.: 031625<",
+  ">PRODUCTION DATE: APR/2026<", ">EXPIRY DATE: OCT/2027<", ">PRODUCED BY: CHASE PECAN LP, TEXAS 76877.<", ">PRODUCT OF USA<",
+  ">IMPORTED BY: FRUNUTS EXIM LLP<", ">+91 9930332333 OR EMAIL: atc@theatco.com<", ">FSSAI LIC.NO. 10018022007196<",
+  `>${IMPORTER_NO_CLAIM[0]}<`, `>${IMPORTER_NO_CLAIM[1]}<`].every((t) => pecan.includes(t)), true);
+check("a first-of-month packing date still expires in the 18th month after", stickerSvg(at(PECAN, "2026-04-01", 1), measure, art, null).includes(">EXPIRY DATE: OCT/2027<"), true);
+check("QR beside the batch and date lines (80.9 / 35.3)", pecan.includes('<svg x="80.9" y="34.96" width="15.6" height="15.6" '), true);
+throws("importer label without its importer", () => at({ ...PECAN, importer_name: null }, "2026-04-15", 1), "importer block");
+const SHIP: CartonLabelData = { ...C_BASE, label_format: "ship_to", name_on_label: "JINAL VIKAMSEY", pack_size_g: 30000, packets_per_carton: 1,
+  shelf_life_months: 12, article_no: "+919833414990", packer_caption: "Bigbasket.com", marketer_name: "SUPERMARKET GROCERY SUPPLIES PVT LTD",
+  marketer_address: "8TH FLOOR FAIRWAY BUSINESS\nPARK EMBASSY GOLF LINKS\nBUSINESS PARK CHALLAGHATTA\nBENGALURU,KARNATAKA 560071" };
+const ship = stickerSvg(at(SHIP, "2026-12-20", 1, "B-9"), measure, art, QR);
+check("ship-to label = label 002", [">JINAL VIKAMSEY<", ">Bigbasket.com<", ">+919833414990<", ">8TH FLOOR FAIRWAY BUSINESS<", ">BENGALURU,KARNATAKA 560071<"]
+  .every((t) => ship.includes(t)) && ship.includes("SUPERMARKET GROCERY"), true);
+check("nothing about the goods on it: no batch, dates or weight", [ship.includes("B-9"), ship.includes("20/12/2026"), ship.includes("30 kg")], [false, false, false]);
+check("the company is underlined; QR beside the consignee lines", [(ship.match(/height="0.5" fill="#000"/g) ?? []).length >= 1,
+  ship.includes('<svg x="79.4" y="40.7" width="15.7" height="15.7" ')], [true, true]);
+throws("ship-to without an address", () => at({ ...SHIP, marketer_address: null }, "2026-12-20", 1), "ship-to");
 
 if (failures) { console.error(`${failures} failure(s)`); process.exit(1); }
 console.log("cartonLabel: all checks passed");

@@ -259,8 +259,8 @@ function toInput(d: Draft): { body?: CartonLabelInput; error?: string } {
     need(use.ean === "required", ["ean_code", "the EAN-13"]) ??
     need(use.packer === "required", ["packer_name", "the packed-by name"], ["packer_address", "the packed-by address"],
       ["packer_fssai", "the packed-by FSSAI licence no."]) ??
-    need(use.marketer === "required", ["marketer_name", "the marketed-by name"], ["marketer_address", "the marketed-by address"],
-      ["marketer_fssai", "the marketed-by FSSAI licence no."]) ??
+    need(use.marketer === "required", ["marketer_name", "the marketed-by name"], ["marketer_address", "the marketed-by address"]) ??
+    need(use.marketer === "required" && !use.marketerNoFssai, ["marketer_fssai", "the marketed-by FSSAI licence no."]) ??
     need(use.importer === "required", ["importer_name", "the importer's name"], ["importer_address", "the importer's address"],
       ["importer_fssai", "the importer's FSSAI licence no."]);
   if (missing) return { error: `This sticker needs ${missing}.` };
@@ -283,7 +283,7 @@ function toInput(d: Draft): { body?: CartonLabelInput; error?: string } {
       ean_code: on(use.ean) ? t(d.ean_code.replace(/\s+/g, "")) : null,
       marketer_name: on(use.marketer) ? t(d.marketer_name) : null,
       marketer_address: on(use.marketer) ? t(d.marketer_address) : null,
-      marketer_fssai: on(use.marketer) ? t(d.marketer_fssai) : null,
+      marketer_fssai: on(use.marketer) && !use.marketerNoFssai ? t(d.marketer_fssai) : null,
       packer_name: on(use.packer) ? t(d.packer_name) : null,
       packer_address: on(use.packer) ? t(d.packer_address) : null,
       packer_fssai: on(use.packer) ? t(d.packer_fssai) : null,
@@ -375,7 +375,7 @@ function LabelForm({ editing, initial, customer, canSave, onSaved, onCancel }: {
             <textarea className={area} value={d.name_on_label} onChange={(e) => set("name_on_label", e.target.value)} />
           </label>
         ) : (
-          <label className={FIELD}>Name as printed
+          <label className={FIELD}>{use.nameLabel ?? "Name as printed"}
             <input className={INPUT} value={d.name_on_label} onChange={(e) => set("name_on_label", e.target.value)} />
           </label>
         )}
@@ -420,9 +420,15 @@ function LabelForm({ editing, initial, customer, canSave, onSaved, onCancel }: {
               </label>
             ) : null}
             {use.storage !== "none" ? (
-              <label className={FIELD}>Storage line (blank = none)
-                <input className={INPUT} value={d.storage_text} onChange={(e) => set("storage_text", e.target.value)} />
-              </label>
+              use.storageLabel ? (
+                <label className={`${FIELD} md:col-span-2`}>{use.storageLabel}
+                  <textarea className={area} value={d.storage_text} onChange={(e) => set("storage_text", e.target.value)} />
+                </label>
+              ) : (
+                <label className={FIELD}>Storage line (blank = none)
+                  <input className={INPUT} value={d.storage_text} onChange={(e) => set("storage_text", e.target.value)} />
+                </label>
+              )
             ) : null}
             {use.ingredients !== "none" ? (
               <label className={`${FIELD} md:col-span-2`}>Ingredients (blank = not printed)
@@ -430,12 +436,19 @@ function LabelForm({ editing, initial, customer, canSave, onSaved, onCancel }: {
               </label>
             ) : null}
             {use.packerCaption !== "none" ? (
-              <label className={FIELD}>Words before the packing unit (e.g. PROCESSED &amp; PACKED BY)
+              <label className={FIELD}>{use.packerCaptionLabel ?? "Words before the packing unit (e.g. PROCESSED & PACKED BY)"}
                 <input className={INPUT} value={d.packer_caption} onChange={(e) => set("packer_caption", e.target.value)} />
               </label>
             ) : null}
             {use.packer !== "none" ? blockFields("Packed by", ["packer_name", "packer_address", "packer_fssai"]) : null}
-            {use.marketer !== "none" ? blockFields("Marketed by", ["marketer_name", "marketer_address", "marketer_fssai"]) : null}
+            {use.marketer !== "none" ? blockFields(use.marketerLabel ?? "Marketed by", ["marketer_name", "marketer_address", "marketer_fssai"]) : null}
+            {use.importer !== "none" ? blockFields("Imported by", ["importer_name", "importer_address", "importer_fssai"]) : null}
+            {d.label_format === "ship_to" ? (
+              <p className="md:col-span-2 lg:col-span-3 text-[12px] text-[var(--text-secondary)]">
+                This label prints only the address — no product, batch or dates. Pack size and shelf life are kept for the
+                carton&apos;s box record. Leave the FSSAI licence box empty.
+              </p>
+            ) : null}
           </>
         ) : null}
         {delmonte ? (

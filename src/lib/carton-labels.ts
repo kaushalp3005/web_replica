@@ -13,7 +13,7 @@ import { apiFetch, readApiErrorMessage } from "@/lib/auth";
 
 export type LabelFormat = "dmart_brand" | "imported" | "delmonte" | "apollo"
   | "trent_mrp" | "trent_loose" | "copack" | "candor_own" | "bulk" | "compact" | "more_munchin" | "hoh_loose"
-  | "delmonte_wholesale" | "eatrite" | "noice";
+  | "delmonte_wholesale" | "eatrite" | "noice" | "importer_text" | "ship_to";
 
 export const LABEL_FORMAT_NAME: Record<LabelFormat, string> = {
   apollo: "Apollo (4 × 2 in white label)",
@@ -27,8 +27,10 @@ export const LABEL_FORMAT_NAME: Record<LabelFormat, string> = {
   eatrite: "EatRite Fard Dates artwork",
   hoh_loose: "Handful of Health loose label (Code 128)",
   imported: "Imported dried fruit (Candor)",
+  importer_text: "Importer's all-text label",
   more_munchin: "More Munch In sticker (4 × 2 in)",
   noice: "Noice artwork (100 × 170 mm)",
+  ship_to: "Ship-to address label",
   trent_loose: "Trent loose label (Ez / Ex … Loose)",
   trent_mrp: "Trent MRP carton label (Fabsta)",
 };
@@ -45,6 +47,13 @@ export type FormatFields = {
   nameLines: 1 | 2;
   /** What the article number is called on this layout. */
   articleNoLabel?: string;
+  /** Other names the shared fields go by on a layout that uses them differently. */
+  nameLabel?: string;
+  packerCaptionLabel?: string;
+  storageLabel?: string;
+  marketerLabel?: string;
+  /** The "marketed by" block here is a name (and address) with no licence. */
+  marketerNoFssai?: boolean;
 };
 
 const NONE: FormatFields = {
@@ -73,6 +82,13 @@ export const FORMAT_FIELDS: Record<LabelFormat, FormatFields> = {
   delmonte_wholesale: NONE,
   eatrite: NONE,
   noice: NONE,
+  importer_text: { ...NONE, origin: "optional", storage: "optional", ingredients: "optional", marketer: "optional",
+    importer: "required", marketerLabel: "Produced by (name; address optional)", marketerNoFssai: true,
+    storageLabel: "Allergen / food category lines (two lines, blank = none)" },
+  ship_to: { ...NONE, articleNo: "optional", packerCaption: "optional", marketer: "required",
+    nameLabel: "Person to deliver to (as printed)", articleNoLabel: "Phone no.",
+    packerCaptionLabel: "Trade name line (e.g. Bigbasket.com)", marketerLabel: "Ship to — company and address",
+    marketerNoFssai: true },
 };
 
 export type CartonLabel = {
@@ -257,7 +273,7 @@ export const CARTON_CUSTOMERS: CartonCustomer[] = [
     pattern: /\bscootsy\b/i },
   // Not a customer: own-label and bulk rows, printed for whoever the job
   // card's customer is when that customer has no row of its own for the article.
-  { key: "candor", label: "Candor own label / bulk (any customer)", formats: ["candor_own", "bulk", "compact"],
+  { key: "candor", label: "Candor own label / bulk (any customer)", formats: ["candor_own", "bulk", "compact", "importer_text", "ship_to"],
     pattern: null },
 ];
 
@@ -327,6 +343,8 @@ export const FORMAT_TEMPLATE: Partial<Record<LabelFormat, Partial<CartonLabelInp
   delmonte_wholesale: { pack_size_g: 200, packets_per_carton: 36, shelf_life_months: 12 },
   eatrite: { pack_size_g: 500, packets_per_carton: 16, shelf_life_months: 6 },
   noice: { pack_size_g: 90, packets_per_carton: 40, shelf_life_months: 4 },
+  importer_text: { pack_size_g: 10000, packets_per_carton: 1, shelf_life_months: 18 },
+  ship_to: { packets_per_carton: 1, shelf_life_months: 12 },
 };
 
 /** What a new Apollo article starts with: the Arabian Dates 500 g carton's
