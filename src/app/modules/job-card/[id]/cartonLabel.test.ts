@@ -3,8 +3,15 @@ import {
   apolloStickerSvg, cartonSticker, cartonStickerDocument, cartonStickerSvg, dmartBrandStickerSvg, ean13Modules, ean13Svg, ean13Valid,
   stickerHeightMm,
   fmtDmy, importedStickerSvg, istTodayYmd, money, netLine, trimNum, expiryYmd,
+  code128Valid, weightText,
   type CartonLabelData, type Measure,
 } from "./cartonLabel.ts";
+import {
+  CANDOR_COMPLAINTS, HOH_ALLERGY, bigArtDefs, code128Svg, code128Values, code128Widths, isBigArtFormat, stickerSvg, wrap,
+  C128_PATTERNS,
+} from "./cartonLabelFormats.ts";
+
+const C128_WIDTHS = C128_PATTERNS.map((p) => [...p].reduce((a, c) => a + Number(c), 0));
 
 let failures = 0;
 function check(name: string, got: unknown, want: unknown) {
@@ -281,6 +288,172 @@ check("a long batch no. is squeezed to stop short of the QR", /textLength="(\d+\
 const apDoc = cartonStickerDocument([apSvg], stickerHeightMm("apollo"));
 check("Apollo print document is 101.6 × 50.8 mm pages",
   [apDoc.includes("@page{size:101.6mm 50.8mm;margin:0}"), apDoc.includes(".pg{width:101.6mm;height:50.8mm;")], [true, true]);
+
+// ── The label files of 20 Dec 2026 (migration 152; cartonLabelFormats.ts) ───
+const C_BASE: CartonLabelData = {
+  label_format: "compact", name_on_label: "X", pack_size_g: 100, packets_per_carton: 24, mrp: null, shelf_life_months: 6,
+  importer_name: null, importer_address: null, importer_fssai: null, country_of_origin: null, ean_code: null,
+};
+const W202A = { packer_name: "Candor Foods Private Limited", packer_fssai: "10016022005363",
+  packer_address: "W-202A MIDC, TTC Industrial Area, Khairne, Navi Mumbai,Thane, Maharashtra, India - 400710." };
+const TRENT = { marketer_name: "Trent Hypermarket Pvt. Ltd.", marketer_fssai: "10017022006910",
+  marketer_address: "26th Floor,Vios Tower, New Cuffe Parade, Sewri – Chembur Road, Near\nImax Dome Theatre, Wadala, Mumbai, Maharashtra – 400 037." };
+const FABSTA: CartonLabelData = { ...C_BASE, ...W202A, ...TRENT, label_format: "trent_mrp", name_on_label: "Almond Roasted Salted 100 g",
+  packets_per_carton: 150, mrp: 155, shelf_life_months: 4, article_no: "1455546", ean_code: "2050007700005",
+  packer_caption: "PROCESSED & PACKED BY :", storage_text: "STORE IN A COOL & DRY PLACE. ONCE OPENED, STORE IN AN AIRTIGHT CONTAINER." };
+const EZ: CartonLabelData = { ...C_BASE, ...W202A, label_format: "trent_loose", name_on_label: "Ex Pista Roasted Salted Akbari Loose",
+  pack_size_g: 1000, packets_per_carton: 10, article_no: "1459065", ean_code: "2050007707479", country_of_origin: "INDIA",
+  ingredients: "Inshell Pistachio (98.0%) & Iodized Salt (2%)", packer_caption: "PROCESSED, PACKED& MARKETED BY",
+  storage_text: "STORE IN A COOL & DRY PLACE." };
+const ALPINO: CartonLabelData = { ...C_BASE, label_format: "copack", name_on_label: "HONEY CHIPOTLE COATED PEANUT 200g", pack_size_g: 200,
+  shelf_life_months: 12, ean_code: "8906127551277", country_of_origin: "INDIA", packer_caption: "Packed By",
+  packer_name: "Candor Foods Pvt. Ltd,", packer_address: "PLOT NO. W202(A), TTC Industrial Area,\nkhairane, MIDC ,OF THANE BELAPUR ROAD\nNavi Mumbai, Thane, Maharashtra - 400709.",
+  packer_fssai: "10016022005363", marketer_name: "ALPINO HEALTH FOODS PVT LTD.",
+  marketer_address: "Bungalow no.7 nepolean Estate, Near VR mall\nDumas Roas, Magdalla, Surat 395007 GJ", marketer_fssai: "10716022000249",
+  storage_text: "STORE IN A COOL, DRY & HYGIENIC PLACE." };
+const at = (row: CartonLabelData, packingYmd: string, packets: number, batchNo = "B-1", extra: object = {}) =>
+  cartonSticker(row, { batchNo, packingYmd, packets, boxId: "20261220-17", ...extra });
+
+// Net quantity, as each label file prints it.
+check("Trent MRP net (046)", netLine("trent_mrp", 100, 150), "NET QUANTITY .: 15 kg (100g x 150 UNITS)");
+check("Trent MRP net (088: 500 g x 35)", netLine("trent_mrp", 500, 35), "NET QUANTITY .: 17.5 kg (500g x 35 UNITS)");
+check("Trent loose carton net (036)", netLine("trent_loose", 1000, 10), "NET QUANTITY .: 10 kg (1 kg x 10 units)");
+check("Trent loose carton net (066: 500 g x 20)", netLine("trent_loose", 500, 20), "NET QUANTITY .: 10 kg (500 g x 20 units)");
+check("Trent loose unit pack (035, 065): one packet, no brackets",
+  [netLine("trent_loose", 1000, 1), netLine("trent_loose", 500, 1)], ["NET QUANTITY .: 1 kg", "NET QUANTITY .: 500 g"]);
+check("co-packed net (003, 005)", [netLine("copack", 200, 24), netLine("copack", 60, 72)],
+  ["NET QUANTITY : 24Nos. * 200g = 4.8 kg", "NET QUANTITY : 72Nos. * 60g = 4.32 kg"]);
+check("own-brand net (021)", netLine("candor_own", 10000, 1), "NET QUANTITY : 1 Nos. * 10 kg = 10kg");
+check("bulk net (031)", netLine("bulk", 10000, 1), "NET QTY : 1 NOS * 10 KG = 10 KG");
+check("four-line sticker (033)", netLine("compact", 100, 24), "100 g * 24NOs");
+check("More Munch In net (025)", netLine("more_munchin", 190, 30), "NET QTY: 190 g X 30 NOs = 5.7 Kg");
+check("Handful of Health net (100)", netLine("hoh_loose", 1000, 1), "NET WEIGHT .: 1kg");
+check("Del Monte wholesale net (108)", netLine("delmonte_wholesale", 200, 36), "36 N x 200g = 7.2 kg");
+check("EatRite net (109)", netLine("eatrite", 500, 16), "NET QTY. : 16Nos. x 500g: 8kg");
+check("Noice net (110)", netLine("noice", 90, 40), "40 NOS X 90g = 3.6kg");
+check("weights: grams under a kilo, kg from it", [weightText(190), weightText(1000), weightText(5700), weightText(37.5, "")],
+  ["190 g", "1 kg", "5.7 kg", "37.5g"]);
+check("heights: 4 x 2 in stickers, the tall Noice, the rest square",
+  [stickerHeightMm("compact"), stickerHeightMm("more_munchin"), stickerHeightMm("noice"), stickerHeightMm("trent_mrp"), stickerHeightMm("eatrite")],
+  [50.8, 50.8, 170, 101.6, 101.6]);
+
+// Trent MRP (046: packed 26/05/2026, 4 months → 25/09/2026; MRP 155 x 150).
+const tm = at(FABSTA, "2026-05-26", 150, "JE26");
+check("Trent MRP sticker = label 046", [tm.useBy, tm.mrpTotal, tm.articleNo, tm.packerCaption, tm.ean],
+  ["25/09/2026", "23250.00", "1455546", "PROCESSED & PACKED BY", "2050007700005"]);
+const tmSvg = stickerSvg(tm, measure, art, QR);
+for (const t of [">NON-RETAIL CONTAINER<", ">Almond Roasted Salted 100 g<", ">Article No.: 1455546<", ">NET QUANTITY .:<", ">15 kg<",
+  ">(100g x 150 UNITS)<", ">MRP ₹ 23250.00<", ">(inclusive of all taxes)<", ">BATCH NO.: JE26<", ">PACKED ON : 26/05/2026<",
+  ">USE BY : 25/09/2026<", ">Lic. No. 10017022006910<", "AIRTIGHT CONTAINER.<"]) {
+  check(`Trent MRP prints "${t}"`, tmSvg.includes(t), true);
+}
+check("the packed-by block carries caption, name, address and licence", ["PROCESSED &amp; PACKED BY : Candor Foods Private Limited",
+  "FSSAI Lic. No. 10016022005363", "MARKETED BY : Trent Hypermarket Pvt. Ltd."].every((t) => tmSvg.includes(t)), true);
+check("QR top right, where F08's sample has it (81.5 / 6.3 on the 102.6 mm original)",
+  tmSvg.includes('<svg x="80.71" y="6.55" width="15.6" height="15.6" '), true);
+check("EAN bars drawn", (tmSvg.match(/<rect x="\d+\.\d+" y="37\.550"/g) ?? []).length, 30);
+throws("Trent MRP without MRP", () => at({ ...FABSTA, mrp: null }, "2026-05-26", 150), "no MRP");
+throws("Trent MRP without article no.", () => at({ ...FABSTA, article_no: " " }, "2026-05-26", 150), "article number");
+throws("Trent MRP without its marketer", () => at({ ...FABSTA, marketer_name: null }, "2026-05-26", 150), "marketed-by");
+throws("Trent MRP with a bad EAN", () => at({ ...FABSTA, ean_code: "2050007700006" }, "2026-05-26", 150), "EAN");
+
+// Trent loose (038 carton; 037 unit).
+const tl = at(EZ, "2026-03-04", 10, "JC04");
+const tlSvg = stickerSvg(tl, measure, art, QR);
+for (const t of [">Ex Pista Roasted Salted Akbari Loose<", ">Article No.: 1459065<", ">10 kg<", ">(1 kg x 10 units)<", ">BATCH NO.: JC04<",
+  ">PACKED ON : 04/03/2026<", ">USE BY : 03/09/2026<", ">INGREDIENTS: Inshell Pistachio (98.0%) &amp; Iodized Salt (2%)<",
+  ">Lic. No. 10016022005363<", ">COUNTRY OF ORIGIN: INDIA<", ">STORE IN A COOL &amp; DRY PLACE.<"]) {
+  check(`Trent loose prints "${t}"`, tlSvg.includes(t), true);
+}
+check("no MRP line on the loose label", tlSvg.includes("MRP"), false);
+check("QR bottom right (80.8 / 77.2)", tlSvg.includes('<svg x="80.01" y="77.45" width="15.8" height="15.8" '), true);
+const unit = stickerSvg(at(EZ, "2026-03-04", 1, "JC04"), measure, art, QR);
+check("one packet prints the unit-pack label: 1 kg, no brackets", [unit.includes(">1 kg<"), unit.includes("units)")], [true, false]);
+const plain = stickerSvg(at({ ...EZ, ingredients: null, country_of_origin: null }, "2026-03-04", 10), measure, art, null);
+check("no ingredients / origin / QR when the row has none", [plain.includes("INGREDIENTS"), plain.includes("COUNTRY OF ORIGIN"), plain.includes('<svg x="80.01"')],
+  [false, false, false]);
+
+// Co-packed (003) and own-brand (021).
+const cp = at(ALPINO, "2026-04-23", 24, "CH CF DD/23");
+const cpSvg = stickerSvg(cp, measure, art, QR);
+check("co-packed use-by: 12 months − 1 day", cp.useBy, "22/04/2027");
+for (const t of [">Packed By : Candor Foods Pvt. Ltd,<", ">PLOT NO. W202(A), TTC Industrial Area,<", ">LIC NO. 10016022005363<",
+  ">Marketed By : ALPINO HEALTH FOODS PVT LTD.<", ">Dumas Roas, Magdalla, Surat 395007 GJ<", ">LIC NO. 10716022000249<",
+  ">COUNTRY OF ORIGIN: INDIA<", ">NET QUANTITY : 24Nos. * 200g = 4.8 kg<", ">DATE OF PACKAGING<", ">CH CF DD/23<", ">NON RETAIL CONTAINER<"]) {
+  check(`co-packed prints "${t}"`, cpSvg.includes(t), true);
+}
+check("QR top left (4.2 / 2.7, 13.2 mm)", cpSvg.includes('<svg x="4.2" y="2.7" width="13.2" height="13.2" '), true);
+throws("co-packed without its marketer", () => at({ ...ALPINO, marketer_name: "" }, "2026-04-23", 24), "marketed-by");
+const own = at({ ...ALPINO, label_format: "candor_own", name_on_label: "ROASTED AND SALTED CALIFORNIA PISTA", pack_size_g: 10000,
+  marketer_name: null, ean_code: null, shelf_life_months: 6, packer_caption: "Process Packed & Marketed By" }, "2026-12-17", 1, "A- JL17");
+const ownSvg = stickerSvg(own, measure, art, QR);
+check("own-brand: no barcode, no marketer, the complaints lines, PRODUCT OF", [own.ean, ownSvg.includes(">Marketed By :"),
+  CANDOR_COMPLAINTS.every((l) => ownSvg.includes(`>${l}<`)), ownSvg.includes(">PRODUCT OF INDIA<"), ownSvg.includes(">16/06/2027<")],
+  [null, false, true, true, true]);
+
+// Bulk (031) and the two 4 x 2 in stickers (033, 025).
+const bulkSvg = stickerSvg(at({ ...C_BASE, ...W202A, label_format: "bulk", name_on_label: "ROASTED AND SALTED CALIFORNIA PISTACHIO",
+  pack_size_g: 10000 }, "2026-02-10", 1, "B- JB10"), measure, art, QR);
+check("bulk rows", [">BATCH NO<", ">B- JB10<", ">PKG DATE<", ">10/02/2026<", ">USE BY<", ">09/08/2026<", ">NET QTY<", ">1 NOS * 10 KG = 10 KG<",
+  ">NON RETAIL CONTAINER<", ">Lic.No. 10016022005363<"].every((t) => bulkSvg.includes(t)), true);
+throws("bulk without the packed-by block", () => at({ ...C_BASE, label_format: "bulk" }, "2026-02-10", 1), "packed-by");
+const co = stickerSvg(at({ ...C_BASE, name_on_label: "SMOKED ALMOND 100 g" }, "2026-12-16", 24, "B-JL16"), measure, art, QR);
+check("four-line sticker = label 033", [">SMOKED ALMOND 100 g * 24NOs<", ">DATE OF PACKAGING :16/12/2026<", ">USE BY : 15/06/2027<", ">BATCH NO : B-JL16<"]
+  .every((t) => co.includes(t)), true);
+check("it is a 101.6 x 50.8 sticker with the QR bottom right", [co.includes('viewBox="0 0 101.6 50.8"'), co.includes('<svg x="79.9" y="29.2" width="16.6"')], [true, true]);
+const mm = stickerSvg(at({ ...C_BASE, ...W202A, label_format: "more_munchin", name_on_label: "MORE MUNCHIN R & S ALMOND 190 g", pack_size_g: 190,
+  packets_per_carton: 30, packer_caption: "PACKED & MANUFACTURED BY" }, "2026-12-16", 30, "OM-JL16"), measure, art, QR);
+check("More Munch In = label 025", [">MORE MUNCHIN R &amp; S ALMOND 190 g<", ">NET QTY: 190 g X 30 NOs = 5.7 Kg<", ">BATCH NO: OM-JL16<",
+  ">PACKED ON: 16/12/2026<", ">USE BY: 15/06/2027<", ">PACKED &amp; MANUFACTURED BY:<", ">NON RETAIL CONTAINER<"].every((t) => mm.includes(t)), true);
+
+// Handful of Health (100) and Code 128.
+check("Code 128 B: start, data, check, stop for Y0257", code128Values("Y0257"), [104, 57, 16, 18, 21, 23, 34, 106]);
+check("every symbol is 11 modules, the stop 13", [C128_WIDTHS.slice(0, 106).every((w) => w === 11), C128_WIDTHS[106], C128_WIDTHS.length], [true, 13, 107]);
+check("symbols are all different", new Set(C128_PATTERNS).size, 107);
+check("Y0257 is 8 symbols: 7 x 11 + 13 modules", code128Widths("Y0257").reduce((a, b) => a + b, 0), 90);
+throws("Code 128 refuses what set B cannot carry", () => code128Values("Y₹257"), "Code 128");
+check("item codes", [code128Valid("Y0257"), code128Valid(""), code128Valid("Y₹257"), code128Valid("X".repeat(21))], [true, false, false, false]);
+const HOH: CartonLabelData = { ...C_BASE, ...W202A, label_format: "hoh_loose", name_on_label: "Dates Maryam Loose", pack_size_g: 1000,
+  packets_per_carton: 1, article_no: "Y0257", packer_caption: "PACKED BY", marketer_name: "Handful of Health pvt.ltd.",
+  marketer_address: "Plot No.A-101,TTC Industrial Area,MIDC,kairne,Navi-Mumbai\n400710 Maharashtra,India\nwww.handfulofhealth", marketer_fssai: "11522998000380" };
+const hoh = stickerSvg(at(HOH, "2026-10-06", 1, "JJ06"), measure, art, QR);
+check("Handful of Health = label 100", [">Dates Maryam Loose<", ">NET WEIGHT .: 1kg<", ">BATCH NO.: JJ06<", ">PACKED ON : 06/10/2026<",
+  ">USE BY : 05/04/2027<", ">PACKED BY :<", ">MARKETED BY : Handful of Health pvt.ltd.<", ">LIC. NO. 11522998000380<", ">www.handfulofhealth<",
+  ">Y0257<", `>${HOH_ALLERGY[1].replace("&", "&amp;")}<`].every((t) => hoh.includes(t)), true);
+check("its barcode: three bars a symbol, four in the stop", (code128Svg("Y0257", 0, 0, 90, 5).match(/<rect /g) ?? []).length, 7 * 3 + 4);
+throws("Handful of Health without an item code", () => at({ ...HOH, article_no: null }, "2026-10-06", 1), "item code");
+
+// The three artworks: only the live values and the QR are drawn; the artwork is <use>d.
+const dw = stickerSvg(at({ ...C_BASE, label_format: "delmonte_wholesale", pack_size_g: 200, packets_per_carton: 36, shelf_life_months: 12 },
+  "2026-11-12", 36, "C-F26I26"), measure, art, QR);
+check("Del Monte wholesale = DELMONTE.pdf's values at its places (+0.8 mm: 100 mm art on 101.6 stock)",
+  [dw.includes('<use href="#cl-art-delmonte_wholesale" x="0.8" y="0.8" width="100" height="100"/>'),
+    /matrix\(0\.82 0 0 1 24\.9 73\.02\)" font-size="2\.72"[^>]*>36 N x 200g = 7\.2 kg</.test(dw),
+    /36\.09 79\.88\)[^>]*>C-F26I26</.test(dw), /36\.09 86\.3\)[^>]*>12\/11\/2026</.test(dw), /36\.09 92\.52\)[^>]*>11\/11\/2027</.test(dw),
+    dw.includes('<g fill="#00a551">'), dw.includes('<svg x="65.35" y="33.29" width="19.73" height="19.73" ')],
+  [true, true, true, true, true, true, true]);
+const er = stickerSvg(at({ ...C_BASE, label_format: "eatrite", pack_size_g: 500, packets_per_carton: 16 }, "2026-08-25", 16, "A-JH25"), measure, art, QR);
+check("EatRite = EATRITE.pdf's values", [er.includes('<use href="#cl-art-eatrite"'), />A-JH25</.test(er), />25\/08\/2026</.test(er), />24\/02\/2027</.test(er),
+  er.includes(">NET QTY. : 16Nos. x 500g: 8kg<"), er.includes('<svg x="83.95" y="85.52" width="12.9" height="12.9" ')], [true, true, true, true, true, true]);
+const no = stickerSvg(at({ ...C_BASE, label_format: "noice", name_on_label: "DRYFRUIT DATE BITE 90g", pack_size_g: 90, packets_per_carton: 40,
+  shelf_life_months: 4 }, "2026-11-24", 40, "CFK24K2601", { poNumber: " CADPO240208 " }), measure, art, QR);
+check("Noice = NOICE.pdf's six values, on a 101.6 x 170 sticker", [no.includes('viewBox="0 0 101.6 170"'),
+  no.includes('<use href="#cl-art-noice" x="0.8" y="0" width="100" height="170"/>'),
+  [">CADPO240208<", ">DRYFRUIT DATE BITE 90g<", ">40 NOS X 90g = 3.6kg<", ">CFK24K2601<", ">24/11/2026<", ">23/03/2027<"].every((t) => no.includes(t))],
+  [true, true, true]);
+check("big-art formats", [isBigArtFormat("noice"), isBigArtFormat("eatrite"), isBigArtFormat("delmonte_wholesale"), isBigArtFormat("delmonte"), isBigArtFormat("trent_mrp")],
+  [true, true, true, false, false]);
+const defs = bigArtDefs("noice", { w: 283.465, h: 481.89, body: "<path/>" });
+check("the artwork symbol the stickers use", defs, '<symbol id="cl-art-noice" viewBox="0 0 283.465 481.89"><path/></symbol>');
+const artDoc = cartonStickerDocument([no, no], stickerHeightMm("noice"), defs);
+check("the print document carries the artwork once, however many stickers", [(artDoc.match(/<symbol id="cl-art-noice"/g) ?? []).length,
+  (artDoc.match(/<use href="#cl-art-noice"/g) ?? []).length, artDoc.includes("@page{size:101.6mm 170mm;margin:0}")], [1, 2, true]);
+check("no shared artwork, no extra svg", cartonStickerDocument([co], 50.8).includes('aria-hidden="true"'), false);
+
+// The older layouts still go through the one dispatcher.
+check("stickerSvg falls back to the four older layouts", stickerSvg(ap, measure, art, QR), apolloStickerSvg(ap, measure, QR));
+check("wrap: greedy, at most n lines, the rest joins the last", [wrap("aaa bbb ccc ddd", 4.3, 1, 1, measure, 3), wrap("aaa bbb ccc ddd", 4.3, 1, 1, measure, 2), wrap("aaa", 1, 1, 1, measure, 2)],
+  [["aaa bbb", "ccc ddd"], ["aaa bbb", "ccc ddd"], ["aaa"]]);
 
 if (failures) { console.error(`${failures} failure(s)`); process.exit(1); }
 console.log("cartonLabel: all checks passed");

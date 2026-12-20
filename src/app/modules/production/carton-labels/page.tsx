@@ -1,6 +1,6 @@
 "use client";
 
-// Production → Carton Labels — the carton label master (migrations 143, 144, 151).
+// Production → Carton Labels — the carton label master (migrations 143, 144, 151, 152).
 //
 // One row per customer + article: what the shipper-carton sticker printed from
 // a packaging (FG) job card needs that the ERP does not otherwise hold — the
@@ -12,6 +12,12 @@
 // article starts from the Large Medjoul Dates 500 g label (DELMONTE_TEMPLATE), a
 // new Apollo one from the Arabian Dates 500 g label (APOLLO_TEMPLATE) — change
 // what differs.
+//
+// The label files of 20 Dec 2026 (migration 152) add Trent, the co-packed
+// brands, More, Handful of Health, MedPlus, Scootsy and "Candor own label / bulk"
+// (rows that print for any customer). Which fields a layout prints — and so
+// which the form shows — is FORMAT_FIELDS; a new row of one of those layouts
+// starts from the label file's own text (FORMAT_TEMPLATE).
 //
 // "Still to set up" lists articles on the customer's job cards / SO lines from the last
 // 180 days with no active row: a packaging card for one of them cannot print
@@ -25,8 +31,8 @@ import { useRouter } from "next/navigation";
 import { BackLink } from "@/components/BackLink";
 import { BrandMark } from "@/components/BrandMark";
 import {
-  APOLLO_TEMPLATE, CARTON_CUSTOMERS, createCartonLabel, DELMONTE_TEMPLATE, LABEL_FORMAT_NAME, listCartonLabels,
-  updateCartonLabel,
+  APOLLO_TEMPLATE, CARTON_CUSTOMERS, createCartonLabel, DELMONTE_TEMPLATE, FORMAT_FIELDS, FORMAT_TEMPLATE,
+  LABEL_FORMAT_NAME, listCartonLabels, updateCartonLabel,
   type CartonCustomerKey, type CartonLabel, type CartonLabelInput, type CartonLabelList, type LabelFormat,
 } from "@/lib/carton-labels";
 import { useHasPermission, useMe, useRequireAuth, useRequireModuleAccess, useUserInitial } from "@/lib/user";
@@ -92,6 +98,7 @@ type Draft = {
   importer_address: string; importer_fssai: string; country_of_origin: string; ean_code: string;
   marketer_name: string; marketer_address: string; marketer_fssai: string;
   packer_name: string; packer_address: string; packer_fssai: string; storage_text: string;
+  article_no: string; ingredients: string; packer_caption: string;
   is_active: boolean;
 };
 
@@ -99,7 +106,8 @@ const EMPTY: Draft = {
   fg_sku_name: "", label_format: "dmart_brand", name_on_label: "", pack_size_g: "", packets_per_carton: "50",
   mrp: "", shelf_life_months: "9", importer_name: "", importer_address: "", importer_fssai: "",
   country_of_origin: "", ean_code: "", marketer_name: "", marketer_address: "", marketer_fssai: "",
-  packer_name: "", packer_address: "", packer_fssai: "", storage_text: "", is_active: true,
+  packer_name: "", packer_address: "", packer_fssai: "", storage_text: "",
+  article_no: "", ingredients: "", packer_caption: "", is_active: true,
 };
 
 /** A new Del Monte article: the Medjoul label's blocks, to change as needed. */
@@ -127,8 +135,27 @@ const EMPTY_APOLLO: Draft = {
   shelf_life_months: String(APOLLO_TEMPLATE.shelf_life_months),
 };
 
-const emptyFor = (customer: CartonCustomerKey): Draft =>
-  customer === "delmonte" ? EMPTY_DELMONTE : customer === "apollo" ? EMPTY_APOLLO : EMPTY;
+/** The label file's own text for a migration-152 layout, as form values. */
+function templateOf(format: LabelFormat): Partial<Draft> {
+  const out: Partial<Draft> = {};
+  for (const [k, v] of Object.entries(FORMAT_TEMPLATE[format] ?? {})) {
+    if (v != null) (out as Record<string, string>)[k] = String(v);
+  }
+  return out;
+}
+
+/** A new row of `format`: its template over the blank form. */
+const emptyOfFormat = (format: LabelFormat): Draft => ({
+  ...EMPTY, packets_per_carton: "", shelf_life_months: "", ...templateOf(format), label_format: format,
+});
+
+const emptyFor = (customer: CartonCustomerKey): Draft => {
+  if (customer === "delmonte") return EMPTY_DELMONTE;
+  if (customer === "apollo") return EMPTY_APOLLO;
+  if (customer === "dmart") return EMPTY;
+  const first = CARTON_CUSTOMERS.find((c) => c.key === customer)?.formats[0];
+  return first ? emptyOfFormat(first) : EMPTY;
+};
 
 function draftOf(r: CartonLabel): Draft {
   const s = (v: string | number | null) => (v == null ? "" : String(v));
@@ -140,7 +167,9 @@ function draftOf(r: CartonLabel): Draft {
     country_of_origin: s(r.country_of_origin), ean_code: s(r.ean_code),
     marketer_name: s(r.marketer_name), marketer_address: s(r.marketer_address), marketer_fssai: s(r.marketer_fssai),
     packer_name: s(r.packer_name), packer_address: s(r.packer_address), packer_fssai: s(r.packer_fssai),
-    storage_text: s(r.storage_text), is_active: r.is_active,
+    storage_text: s(r.storage_text),
+    article_no: s(r.article_no ?? null), ingredients: s(r.ingredients ?? null), packer_caption: s(r.packer_caption ?? null),
+    is_active: r.is_active,
   };
 }
 
@@ -184,6 +213,19 @@ function draftForArticle(article: string, customer: CartonCustomerKey): Draft {
       pack_size_g: g ? g[1] : EMPTY_APOLLO.pack_size_g,
     };
   }
+  if (customer !== "dmart") {
+    // The migration-152 customers: the layout's template, the article as the
+    // printed name (Trent's "(1468499)" is its article number, not part of it).
+    const base = emptyFor(customer);
+    const no = /\((\d{6,})\)\s*$/.exec(article);
+    return {
+      ...base,
+      fg_sku_name: article,
+      name_on_label: article.replace(/\s*\(\d{6,}\)\s*$/, "").trim(),
+      pack_size_g: g ? g[1] : base.pack_size_g,
+      article_no: no && FORMAT_FIELDS[base.label_format].articleNo !== "none" ? no[1] : base.article_no,
+    };
+  }
   const name = article.replace(/\s*\(\d{6,}\)\s*$/, "").replace(/\s*(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams?)\b\s*$/i, "").trim();
   return {
     ...EMPTY,
@@ -202,14 +244,27 @@ function toInput(d: Draft): { body?: CartonLabelInput; error?: string } {
   if (packets == null || !Number.isInteger(packets) || packets < 1) return { error: "Packets per carton must be a whole number." };
   if (months == null || !Number.isInteger(months) || months < 1 || months > 60) return { error: "Shelf life must be 1 to 60 months." };
   if (mrp != null && !(mrp > 0)) return { error: "MRP must be more than 0." };
-  if (d.label_format === "dmart_brand" && mrp == null) return { error: "A DMart-brand sticker prints the MRP — enter it." };
+  const use = FORMAT_FIELDS[d.label_format];
+  if (use.mrp === "required" && mrp == null) return { error: "This sticker prints the MRP — enter it (per packet)." };
   const t = (v: string) => (v.trim() === "" ? null : v.trim());
-  const imported = d.label_format === "imported";
   const delmonte = d.label_format === "delmonte";
-  const withImporter = imported || delmonte;
-  if (d.label_format === "apollo" && d.name_on_label.trim().includes("\n")) {
-    return { error: "The name fits on one line of the Apollo sticker." };
+  if (use.nameLines === 1 && d.name_on_label.trim().includes("\n")) {
+    return { error: "The name fits on one line of this sticker." };
   }
+  // What the layout cannot print without (the server checks the same).
+  const need = (on: boolean, ...fields: [keyof Draft, string][]) =>
+    on ? fields.find(([k]) => !String(d[k]).trim())?.[1] : undefined;
+  const missing =
+    need(use.articleNo === "required", ["article_no", use.articleNoLabel ?? "the article no."]) ??
+    need(use.ean === "required", ["ean_code", "the EAN-13"]) ??
+    need(use.packer === "required", ["packer_name", "the packed-by name"], ["packer_address", "the packed-by address"],
+      ["packer_fssai", "the packed-by FSSAI licence no."]) ??
+    need(use.marketer === "required", ["marketer_name", "the marketed-by name"], ["marketer_address", "the marketed-by address"],
+      ["marketer_fssai", "the marketed-by FSSAI licence no."]) ??
+    need(use.importer === "required", ["importer_name", "the importer's name"], ["importer_address", "the importer's address"],
+      ["importer_fssai", "the importer's FSSAI licence no."]);
+  if (missing) return { error: `This sticker needs ${missing}.` };
+  const on = (u: string) => u !== "none";
   if (delmonte) {
     const tooLong = ([["name_on_label", "The title"], ["marketer_address", "The marketer's address"],
       ["packer_address", "The packing unit's address"], ["importer_address", "The importer's address"],
@@ -221,18 +276,21 @@ function toInput(d: Draft): { body?: CartonLabelInput; error?: string } {
     body: {
       fg_sku_name: d.fg_sku_name.trim(), label_format: d.label_format, name_on_label: d.name_on_label.trim(),
       pack_size_g: pack, packets_per_carton: packets, mrp, shelf_life_months: months,
-      importer_name: withImporter ? t(d.importer_name) : null,
-      importer_address: withImporter ? t(d.importer_address) : null,
-      importer_fssai: withImporter ? t(d.importer_fssai) : null,
-      country_of_origin: withImporter ? t(d.country_of_origin) : null,
-      ean_code: withImporter ? t(d.ean_code.replace(/\s+/g, "")) : null,
-      marketer_name: delmonte ? t(d.marketer_name) : null,
-      marketer_address: delmonte ? t(d.marketer_address) : null,
-      marketer_fssai: delmonte ? t(d.marketer_fssai) : null,
-      packer_name: delmonte ? t(d.packer_name) : null,
-      packer_address: delmonte ? t(d.packer_address) : null,
-      packer_fssai: delmonte ? t(d.packer_fssai) : null,
-      storage_text: delmonte ? t(d.storage_text) : null,
+      importer_name: on(use.importer) ? t(d.importer_name) : null,
+      importer_address: on(use.importer) ? t(d.importer_address) : null,
+      importer_fssai: on(use.importer) ? t(d.importer_fssai) : null,
+      country_of_origin: on(use.origin) ? t(d.country_of_origin) : null,
+      ean_code: on(use.ean) ? t(d.ean_code.replace(/\s+/g, "")) : null,
+      marketer_name: on(use.marketer) ? t(d.marketer_name) : null,
+      marketer_address: on(use.marketer) ? t(d.marketer_address) : null,
+      marketer_fssai: on(use.marketer) ? t(d.marketer_fssai) : null,
+      packer_name: on(use.packer) ? t(d.packer_name) : null,
+      packer_address: on(use.packer) ? t(d.packer_address) : null,
+      packer_fssai: on(use.packer) ? t(d.packer_fssai) : null,
+      storage_text: on(use.storage) ? t(d.storage_text) : null,
+      article_no: on(use.articleNo) ? t(d.article_no) : null,
+      ingredients: on(use.ingredients) ? t(d.ingredients) : null,
+      packer_caption: on(use.packerCaption) ? t(d.packer_caption) : null,
       is_active: d.is_active,
     },
   };
@@ -248,8 +306,25 @@ function LabelForm({ editing, initial, customer, canSave, onSaved, onCancel }: {
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
   const imported = d.label_format === "imported";
   const delmonte = d.label_format === "delmonte";
-  const noMrp = imported || delmonte || d.label_format === "apollo";
+  const use = FORMAT_FIELDS[d.label_format];
+  // The layouts of migration 152 share one set of fields, shown by what each prints.
+  const generic = !imported && !delmonte && d.label_format !== "dmart_brand" && d.label_format !== "apollo";
+  const artwork = d.label_format === "delmonte_wholesale" || d.label_format === "eatrite";
+  const noMrp = use.mrp === "none";
   const formats = CARTON_CUSTOMERS.find((c) => c.key === customer)?.formats ?? [];
+  // A new row switching layout takes the new layout's template for whatever is
+  // still blank; a saved row keeps what it has.
+  const setFormat = (f: LabelFormat) => setD((x) => {
+    if (editing) return { ...x, label_format: f };
+    const tpl = emptyOfFormat(f);
+    const next = { ...x, label_format: f };
+    for (const k of Object.keys(tpl) as (keyof Draft)[]) {
+      if (k !== "label_format" && k !== "is_active" && k !== "fg_sku_name" && k !== "name_on_label" && String(x[k]).trim() === "") {
+        (next as Record<string, unknown>)[k] = tpl[k];
+      }
+    }
+    return next;
+  });
   const area = `${INPUT} h-16 max-sm:h-20 py-1`;
   // One "name / two-line address / FSSAI licence" block of the Del Monte sticker.
   const blockFields = (title: string, keys: readonly ["marketer_name" | "packer_name" | "importer_name",
@@ -260,7 +335,7 @@ function LabelForm({ editing, initial, customer, canSave, onSaved, onCancel }: {
       <label className={FIELD}>Name (as printed)
         <input className={INPUT} value={d[keys[0]]} onChange={(e) => set(keys[0], e.target.value)} />
       </label>
-      <label className={FIELD}>Address (two lines)
+      <label className={FIELD}>{delmonte ? "Address (two lines)" : "Address (a line of the sticker per line)"}
         <textarea className={area} value={d[keys[1]]} onChange={(e) => set(keys[1], e.target.value)} />
       </label>
       <label className={FIELD}>FSSAI licence no.
@@ -291,7 +366,7 @@ function LabelForm({ editing, initial, customer, canSave, onSaved, onCancel }: {
           <input className={INPUT} value={d.fg_sku_name} onChange={(e) => set("fg_sku_name", e.target.value)} />
         </label>
         <label className={FIELD}>Sticker layout
-          <select className={INPUT} value={d.label_format} onChange={(e) => set("label_format", e.target.value as LabelFormat)}>
+          <select className={INPUT} value={d.label_format} onChange={(e) => setFormat(e.target.value as LabelFormat)}>
             {formats.map((f) => <option key={f} value={f}>{LABEL_FORMAT_NAME[f]}</option>)}
           </select>
         </label>
@@ -313,9 +388,56 @@ function LabelForm({ editing, initial, customer, canSave, onSaved, onCancel }: {
         <label className={FIELD}>Shelf life (months) — use-by = packing date + this − 1 day
           <input className={INPUT} inputMode="numeric" value={d.shelf_life_months} onChange={(e) => set("shelf_life_months", e.target.value)} />
         </label>
-        <label className={FIELD}>MRP per packet (₹){noMrp ? " — not printed on this layout" : ""}
+        <label className={FIELD}>MRP per packet (₹){noMrp ? " — not printed on this layout" : d.label_format === "trent_mrp" ? " — the label prints it × packets" : ""}
           <input className={INPUT} inputMode="decimal" value={d.mrp} onChange={(e) => set("mrp", e.target.value)} />
         </label>
+        {generic ? (
+          <>
+            {artwork ? (
+              <p className="md:col-span-2 lg:col-span-3 text-[12px] text-[var(--text-secondary)]">
+                This layout is a finished artwork: the product name, addresses and licence numbers are part of the picture.
+                Only net quantity, batch and dates change.
+              </p>
+            ) : null}
+            {d.label_format === "noice" ? (
+              <p className="md:col-span-2 lg:col-span-3 text-[12px] text-[var(--text-secondary)]">
+                The Noice artwork prints the name above as PRODUCT NAME; the PO number is typed when printing.
+              </p>
+            ) : null}
+            {use.articleNo !== "none" ? (
+              <label className={FIELD}>{use.articleNoLabel ?? "Article no."}
+                <input className={INPUT} value={d.article_no} onChange={(e) => set("article_no", e.target.value)} />
+              </label>
+            ) : null}
+            {use.ean !== "none" ? (
+              <label className={FIELD}>EAN-13
+                <input className={INPUT} inputMode="numeric" value={d.ean_code} onChange={(e) => set("ean_code", e.target.value)} />
+              </label>
+            ) : null}
+            {use.origin !== "none" ? (
+              <label className={FIELD}>Country of origin (blank = not printed)
+                <input className={INPUT} value={d.country_of_origin} onChange={(e) => set("country_of_origin", e.target.value)} />
+              </label>
+            ) : null}
+            {use.storage !== "none" ? (
+              <label className={FIELD}>Storage line (blank = none)
+                <input className={INPUT} value={d.storage_text} onChange={(e) => set("storage_text", e.target.value)} />
+              </label>
+            ) : null}
+            {use.ingredients !== "none" ? (
+              <label className={`${FIELD} md:col-span-2`}>Ingredients (blank = not printed)
+                <input className={INPUT} value={d.ingredients} onChange={(e) => set("ingredients", e.target.value)} />
+              </label>
+            ) : null}
+            {use.packerCaption !== "none" ? (
+              <label className={FIELD}>Words before the packing unit (e.g. PROCESSED &amp; PACKED BY)
+                <input className={INPUT} value={d.packer_caption} onChange={(e) => set("packer_caption", e.target.value)} />
+              </label>
+            ) : null}
+            {use.packer !== "none" ? blockFields("Packed by", ["packer_name", "packer_address", "packer_fssai"]) : null}
+            {use.marketer !== "none" ? blockFields("Marketed by", ["marketer_name", "marketer_address", "marketer_fssai"]) : null}
+          </>
+        ) : null}
         {delmonte ? (
           <>
             <label className={FIELD}>EAN-13

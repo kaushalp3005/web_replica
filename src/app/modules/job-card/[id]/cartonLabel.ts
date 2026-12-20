@@ -33,6 +33,13 @@
 //                the veg mark top right. The carton's QR goes in the empty
 //                right half, under the veg mark.
 //
+// The label files of 20 Dec 2026 (Downloads\Labels, migration 152) add eleven
+// more layouts — Trent's MRP and loose labels, the co-packed and own-brand
+// Candor labels, the bulk label, two 4 x 2 in stickers, Handful of Health's
+// loose label and three finished artworks (Del Monte wholesale pack, EatRite,
+// Noice). They are drawn in cartonLabelFormats.ts, which this file's
+// cartonSticker() feeds.
+//
 // Every carton is a box (sfg_box item_type 'fg', minted by the server when it
 // prints) and its sticker carries that box id as a QR — bottom right beside the
 // packed-by block on the DMart-brand layout (where DMart's sample has it), top
@@ -51,12 +58,23 @@ export const STICKER_MM = 101.6;
 /** Apollo's sticker is half as tall: 4 in x 2 in. */
 export const APOLLO_HEIGHT_MM = 50.8;
 
-export type LabelFormat = "dmart_brand" | "imported" | "delmonte" | "apollo";
+/** Noice's label is a tall one: 100 x 170 mm. */
+export const NOICE_HEIGHT_MM = 170;
+
+export type LabelFormat = "dmart_brand" | "imported" | "delmonte" | "apollo"
+  | "trent_mrp" | "trent_loose" | "copack" | "candor_own" | "bulk" | "compact" | "more_munchin" | "hoh_loose"
+  | "delmonte_wholesale" | "eatrite" | "noice";
 
 /** The sticker's height for a layout (all are 101.6 mm wide). */
 export function stickerHeightMm(format: LabelFormat): number {
-  return format === "apollo" ? APOLLO_HEIGHT_MM : STICKER_MM;
+  if (format === "apollo" || format === "compact" || format === "more_munchin") return APOLLO_HEIGHT_MM;
+  return format === "noice" ? NOICE_HEIGHT_MM : STICKER_MM;
 }
+
+/** Layouts that print an EAN-13 and so cannot print without a valid one. */
+const EAN_FORMATS: readonly LabelFormat[] = ["imported", "delmonte", "trent_mrp", "trent_loose", "copack"];
+/** Layouts that print the MRP (dmart_brand per packet and in total, trent_mrp the carton's). */
+const MRP_FORMATS: readonly LabelFormat[] = ["dmart_brand", "trent_mrp"];
 
 /** The master row fields the sticker uses (lib/carton-labels CartonLabel). */
 export type CartonLabelData = {
@@ -79,6 +97,10 @@ export type CartonLabelData = {
   packer_address?: string | null;
   packer_fssai?: string | null;
   storage_text?: string | null;
+  // Migration 152; absent on rows from before it.
+  article_no?: string | null;
+  ingredients?: string | null;
+  packer_caption?: string | null;
 };
 
 /** A "Marketed by" / "Packed at" / "Imported by" block: name, address lines
@@ -88,7 +110,11 @@ export type LabelBlock = { name: string; address: string[]; fssai: string | null
 /** Typed at print. packingYmd is the <input type="date"> value, YYYY-MM-DD.
  *  boxId is the carton's box (sfg_box 'fg') — its QR; absent only while the
  *  input is checked before the boxes are made. */
-export type CartonPrintInput = { batchNo: string; packingYmd: string; packets: number; boxId?: string | null };
+export type CartonPrintInput = {
+  batchNo: string; packingYmd: string; packets: number; boxId?: string | null;
+  /** The customer's PO number — only Noice's label prints it. */
+  poNumber?: string | null;
+};
 
 export type CartonSticker = {
   format: LabelFormat;
@@ -114,6 +140,11 @@ export type CartonSticker = {
   packer: LabelBlock | null;
   importer: LabelBlock | null;
   storageLines: string[];
+  /** Migration 152 layouts. */
+  articleNo: string | null;
+  ingredients: string | null;
+  packerCaption: string | null;
+  poNumber: string | null;
 };
 
 /** Width of `text` in mm at font size `sizeMm`, bold or regular, in `family`
@@ -216,7 +247,28 @@ export function netLine(format: LabelFormat, packG: number, packets: number): st
   if (format === "dmart_brand") return `Net Weight : ${trimNum(packG)} g x ${packets} packets = ${kg} kg`;
   if (format === "delmonte") return `NET QUANTITY : ${packets} Nos. × ${trimNum(packG)} g = ${kg} kg`;
   if (format === "apollo") return `NET QTY : ${packets} NOS* ${trimNum(packG)} = ${kg}KG`;
-  return `NET QUANTITY : ${packets}Nos. * ${trimNum(packG)}g = ${kg}kg`;
+  const total = weightText(packG * packets);
+  switch (format) {
+    case "trent_mrp": return `NET QUANTITY .: ${total} (${weightText(packG, "")} x ${packets} UNITS)`;
+    case "trent_loose": return packets === 1 ? `NET QUANTITY .: ${total}` : `NET QUANTITY .: ${total} (${weightText(packG)} x ${packets} units)`;
+    case "copack": return `NET QUANTITY : ${packets}Nos. * ${weightText(packG, "")} = ${total}`;
+    case "candor_own": return `NET QUANTITY : ${packets} Nos. * ${weightText(packG)} = ${weightText(packG * packets, "")}`;
+    case "bulk": return `NET QTY : ${packets} NOS * ${weightText(packG).toUpperCase()} = ${total.toUpperCase()}`;
+    case "compact": return `${weightText(packG)} * ${packets}NOs`;
+    case "more_munchin": return `NET QTY: ${weightText(packG)} X ${packets} NOs = ${kg} Kg`;
+    case "hoh_loose": return `NET WEIGHT .: ${weightText(packG * packets, "")}`;
+    case "delmonte_wholesale": return `${packets} N x ${weightText(packG, "")} = ${total}`;
+    case "eatrite": return `NET QTY. : ${packets}Nos. x ${weightText(packG, "")}: ${weightText(packG * packets, "")}`;
+    case "noice": return `${packets} NOS X ${weightText(packG, "")} = ${weightText(packG * packets, "")}`;
+    default: return `NET QUANTITY : ${packets}Nos. * ${trimNum(packG)}g = ${kg}kg`;
+  }
+}
+
+/** A weight as the labels print it: under a kilo in grams ("190 g"), from a kilo
+ *  up in kg ("5.7 kg"); `gap` goes between the number and the unit. */
+export function weightText(grams: number, gap = " "): string {
+  const g = Math.round(grams * 1000) / 1000;
+  return g < 1000 ? `${trimNum(g)}${gap}g` : `${trimNum(Math.round(g) / 1000)}${gap}kg`;
 }
 
 /** Two-decimal rupees with no grouping, as printed: 7500.00, 10250.00. */
@@ -301,15 +353,29 @@ export function cartonSticker(row: CartonLabelData, input: CartonPrintInput): Ca
   const packG = Number(row.pack_size_g);
   let mrpEach: string | null = null;
   let mrpTotal: string | null = null;
-  if (row.label_format === "dmart_brand") {
+  if (MRP_FORMATS.includes(row.label_format)) {
     if (row.mrp == null || !(Number(row.mrp) > 0)) throw new Error("This article has no MRP in the carton label master.");
     mrpEach = money(Number(row.mrp));
     mrpTotal = money(Number(row.mrp) * packets);
-  } else if (row.label_format !== "apollo" && !ean13Valid(row.ean_code)) {
+  }
+  const printsEan = EAN_FORMATS.includes(row.label_format);
+  if (printsEan && !ean13Valid(row.ean_code)) {
     throw new Error("This article's EAN in the carton label master is not a valid EAN-13.");
   }
-  const marketer = block(row.marketer_name, row.marketer_address, row.marketer_fssai);
-  const packer = block(row.packer_name, row.packer_address, row.packer_fssai);
+  // Del Monte's blocks have two address lines each (fixed slots); the others flow.
+  const addressLines = row.label_format === "delmonte" ? 2 : 4;
+  const marketer = block(row.marketer_name, row.marketer_address, row.marketer_fssai, addressLines);
+  const packer = block(row.packer_name, row.packer_address, row.packer_fssai, addressLines);
+  const articleNo = (row.article_no ?? "").trim() || null;
+  const needs = (what: string, ok: boolean) => {
+    if (!ok) throw new Error(`This article has no ${what} in the carton label master.`);
+  };
+  if (row.label_format === "trent_mrp" || row.label_format === "trent_loose") needs("article number", !!articleNo);
+  if (row.label_format === "hoh_loose") needs("item code (the barcode)", !!articleNo && code128Valid(articleNo));
+  if (["trent_mrp", "trent_loose", "copack", "candor_own", "bulk", "more_munchin", "hoh_loose"].includes(row.label_format)) {
+    needs("packed-by block", !!packer);
+  }
+  if (["trent_mrp", "copack", "hoh_loose"].includes(row.label_format)) needs("marketed-by block", !!marketer);
   if (row.label_format === "delmonte" && (!marketer || !packer)) {
     throw new Error("This article's \"Marketed by\" or \"Packed at\" block is empty in the carton label master.");
   }
@@ -331,14 +397,23 @@ export function cartonSticker(row: CartonLabelData, input: CartonPrintInput): Ca
     importerAddress: address.length > 2 ? [address[0], address.slice(1).join(" ")] : address,
     importerFssai: row.importer_fssai?.trim() || null,
     countryOfOrigin: row.country_of_origin?.trim() || null,
-    // Apollo's sticker has no barcode.
-    ean: row.label_format === "apollo" ? null : row.ean_code ?? null,
+    // Only some layouts carry the barcode (Apollo's, the 4 x 2 in ones … do not).
+    ean: printsEan ? row.ean_code ?? null : null,
     titleLines: lines(row.name_on_label, 2),
     marketer,
     packer,
-    importer: block(row.importer_name, row.importer_address, row.importer_fssai),
+    importer: block(row.importer_name, row.importer_address, row.importer_fssai, addressLines),
     storageLines: lines(row.storage_text, 2),
+    articleNo,
+    ingredients: (row.ingredients ?? "").replace(/\s+/g, " ").trim() || null,
+    packerCaption: (row.packer_caption ?? "").replace(/\s+/g, " ").trim().replace(/\s*:$/, "") || null,
+    poNumber: (input.poNumber ?? "").replace(/\s+/g, " ").trim() || null,
   };
+}
+
+/** What Code 128 set B can carry: 1 to 20 printable ASCII characters. */
+export function code128Valid(text: string | null | undefined): boolean {
+  return /^[\x20-\x7e]{1,20}$/.test(text ?? "");
 }
 
 /** Non-blank lines of a master text, at most `max` (the rest joins the last). */
@@ -348,10 +423,10 @@ function lines(text: string | null | undefined, max: number): string[] {
 }
 
 function block(name: string | null | undefined, address: string | null | undefined,
-  fssai: string | null | undefined): LabelBlock | null {
+  fssai: string | null | undefined, maxLines = 2): LabelBlock | null {
   const n = (name ?? "").trim();
   if (!n) return null;
-  return { name: n, address: lines(address, 2), fssai: (fssai ?? "").trim() || null };
+  return { name: n, address: lines(address, maxLines), fssai: (fssai ?? "").trim() || null };
 }
 
 // ── SVG building ─────────────────────────────────────────────────────────────
@@ -359,7 +434,7 @@ export function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 }
 
-type TextOpts = {
+export type TextOpts = {
   x: number; y: number; size: number; bold?: boolean;
   /** Squeeze horizontally to this width (mm) when the text is wider. */
   maxW?: number;
@@ -375,7 +450,7 @@ type TextOpts = {
   stroke?: number;
 };
 
-function text(t: string, o: TextOpts, measure: Measure): string {
+export function text(t: string, o: TextOpts, measure: Measure): string {
   const bold = o.bold ?? true;
   const sx = o.sx ?? 1;
   let fit = "";
@@ -391,7 +466,7 @@ function text(t: string, o: TextOpts, measure: Measure): string {
   return `<text ${at} font-size="${o.size}"${weight}${anchor}${fit}${stroke}>${esc(t)}</text>`;
 }
 
-function svgOpen(family: string = ARIAL_FONT, height: number = STICKER_MM): string {
+export function svgOpen(family: string = ARIAL_FONT, height: number = STICKER_MM): string {
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" class="sticker" width="${STICKER_MM}mm" height="${height}mm" ` +
     `viewBox="0 0 ${STICKER_MM} ${height}" font-family="${esc(family)}">` +
@@ -400,7 +475,7 @@ function svgOpen(family: string = ARIAL_FONT, height: number = STICKER_MM): stri
 }
 
 /** Nest a static artwork <svg> at (x, y) with size (w, h) in mm. */
-function placeArt(svg: string, x: number, y: number, w: number, h: number): string {
+export function placeArt(svg: string, x: number, y: number, w: number, h: number): string {
   return svg.replace(/^<svg /, `<svg x="${x}" y="${y}" width="${w}" height="${h}" `);
 }
 
@@ -521,6 +596,8 @@ export function importedStickerSvg(s: CartonSticker, measure: Measure, art: Stic
   return out.join("");
 }
 
+/** The four layouts drawn in this file; the rest are stickerSvg's
+ *  (cartonLabelFormats.ts), which falls back to this one. */
 export function cartonStickerSvg(s: CartonSticker, measure: Measure, art: StickerArt, qrSvg: string | null = null,
   fauxMedium = true): string {
   if (s.format === "dmart_brand") return dmartBrandStickerSvg(s, measure, qrSvg, fauxMedium);
@@ -656,8 +733,14 @@ export function apolloStickerSvg(s: CartonSticker, measure: Measure, qrSvg: stri
 /** The print document: one sticker per page, in the order given (each carton
  *  its own, since each carries its own QR). `heightMm` is the stickers' height
  *  (stickerHeightMm of their layout; one print is one article, so one layout). */
-export function cartonStickerDocument(stickerSvgs: readonly string[], heightMm: number = STICKER_MM): string {
-  const pages = stickerSvgs.map((svg) => `<div class="pg">${svg}</div>`).join("");
+export function cartonStickerDocument(stickerSvgs: readonly string[], heightMm: number = STICKER_MM,
+  sharedDefs = ""): string {
+  // `sharedDefs`: artwork every sticker of the print refers to with <use>, put
+  // in the document once (a 300 KB artwork x 500 cartons would not print).
+  const shared = sharedDefs
+    ? `<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">${sharedDefs}</svg>`
+    : "";
+  const pages = shared + stickerSvgs.map((svg) => `<div class="pg">${svg}</div>`).join("");
   return (
     `<!doctype html><html><head><meta charset="utf-8"><title>Carton stickers</title><style>` +
     `@page{size:${STICKER_MM}mm ${heightMm}mm;margin:0}` +

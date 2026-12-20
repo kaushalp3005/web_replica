@@ -4,18 +4,75 @@
 // One row per customer + article: what a shipper-carton sticker prints that the
 // ERP does not otherwise know (name as printed, pack size, packets per carton,
 // MRP, shelf life in months, the importer / marketer / packer blocks, storage,
-// EAN). Three customers have sticker formats: DMart, Del Monte (migration 144)
-// and Apollo Healthco (migration 151).
+// EAN, article no., ingredients). DMart, Del Monte (migration 144), Apollo
+// Healthco (151) and — from the label files of 20 Dec 2026 (152) — Trent, the
+// co-packed brands, More, Handful of Health, MedPlus and Scootsy have sticker
+// formats; "candor" holds own-label / bulk rows that print for any customer.
 
 import { apiFetch, readApiErrorMessage } from "@/lib/auth";
 
-export type LabelFormat = "dmart_brand" | "imported" | "delmonte" | "apollo";
+export type LabelFormat = "dmart_brand" | "imported" | "delmonte" | "apollo"
+  | "trent_mrp" | "trent_loose" | "copack" | "candor_own" | "bulk" | "compact" | "more_munchin" | "hoh_loose"
+  | "delmonte_wholesale" | "eatrite" | "noice";
 
 export const LABEL_FORMAT_NAME: Record<LabelFormat, string> = {
   apollo: "Apollo (4 × 2 in white label)",
+  bulk: "Bulk pack label",
+  candor_own: "Candor carton label (own brand, no barcode)",
+  compact: "Four-line sticker (4 × 2 in)",
+  copack: "Candor carton label (marketed by the brand)",
   delmonte: "Del Monte (Candor-packed)",
+  delmonte_wholesale: "Del Monte wholesale pack (Royal Arabian Fard Dates artwork)",
   dmart_brand: "DMart brand (Healthy Choice / Premia)",
+  eatrite: "EatRite Fard Dates artwork",
+  hoh_loose: "Handful of Health loose label (Code 128)",
   imported: "Imported dried fruit (Candor)",
+  more_munchin: "More Munch In sticker (4 × 2 in)",
+  noice: "Noice artwork (100 × 170 mm)",
+  trent_loose: "Trent loose label (Ez / Ex … Loose)",
+  trent_mrp: "Trent MRP carton label (Fabsta)",
+};
+
+/** How a layout uses a master field: it must be filled, may be, or is not printed. */
+export type FieldUse = "required" | "optional" | "none";
+
+/** What each layout prints from the master row (the server enforces the
+ *  required ones): which fields the Carton Labels form shows, and which it
+ *  clears on save. `nameLines` is how many lines the printed name may take. */
+export type FormatFields = {
+  mrp: FieldUse; ean: FieldUse; articleNo: FieldUse; origin: FieldUse; storage: FieldUse; ingredients: FieldUse;
+  packer: FieldUse; packerCaption: FieldUse; marketer: FieldUse; importer: FieldUse;
+  nameLines: 1 | 2;
+  /** What the article number is called on this layout. */
+  articleNoLabel?: string;
+};
+
+const NONE: FormatFields = {
+  mrp: "none", ean: "none", articleNo: "none", origin: "none", storage: "none", ingredients: "none",
+  packer: "none", packerCaption: "none", marketer: "none", importer: "none", nameLines: 1,
+};
+
+export const FORMAT_FIELDS: Record<LabelFormat, FormatFields> = {
+  dmart_brand: { ...NONE, mrp: "required" },
+  imported: { ...NONE, ean: "required", origin: "optional", importer: "required" },
+  delmonte: { ...NONE, ean: "required", origin: "optional", storage: "optional", packer: "required",
+    marketer: "required", importer: "optional", nameLines: 2 },
+  apollo: NONE,
+  trent_mrp: { ...NONE, mrp: "required", ean: "required", articleNo: "required", storage: "optional",
+    packer: "required", packerCaption: "optional", marketer: "required", articleNoLabel: "Trent article no." },
+  trent_loose: { ...NONE, ean: "required", articleNo: "required", origin: "optional", storage: "optional",
+    ingredients: "optional", packer: "required", packerCaption: "optional", articleNoLabel: "Trent article no." },
+  copack: { ...NONE, ean: "required", origin: "optional", storage: "optional", packer: "required",
+    packerCaption: "optional", marketer: "required" },
+  candor_own: { ...NONE, origin: "optional", storage: "optional", packer: "required", packerCaption: "optional" },
+  bulk: { ...NONE, packer: "required" },
+  compact: NONE,
+  more_munchin: { ...NONE, packer: "required", packerCaption: "optional" },
+  hoh_loose: { ...NONE, articleNo: "required", packer: "required", packerCaption: "optional", marketer: "required",
+    articleNoLabel: "Item code (printed as the Code 128 barcode)" },
+  delmonte_wholesale: NONE,
+  eatrite: NONE,
+  noice: NONE,
 };
 
 export type CartonLabel = {
@@ -40,6 +97,10 @@ export type CartonLabel = {
   packer_address: string | null;
   packer_fssai: string | null;
   storage_text: string | null;
+  /** Migration 152; absent on a server from before it. */
+  article_no?: string | null;
+  ingredients?: string | null;
+  packer_caption?: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -160,26 +221,113 @@ export async function updateCartonLabel(labelId: number, patch: Partial<CartonLa
 }
 
 // ── Customers with a sticker format ──────────────────────────────────────────
-export type CartonCustomerKey = "dmart" | "delmonte" | "apollo";
+export type CartonCustomerKey = "dmart" | "delmonte" | "apollo" | "trent" | "copack" | "more" | "handful"
+  | "medplus" | "scootsy" | "candor";
 
 export type CartonCustomer = {
   key: CartonCustomerKey;
   label: string;
   /** The layouts this customer's stickers use (the server enforces the same). */
   formats: LabelFormat[];
-  /** How job cards / SOs spell the customer (the server's rule, for UX only). */
-  pattern: RegExp;
+  /** How job cards / SOs spell the customer (the server's rule, for UX only);
+   *  null for "candor", whose rows print for any customer. */
+  pattern: RegExp | null;
 };
 
 export const CARTON_CUSTOMERS: CartonCustomer[] = [
-  { key: "dmart", label: "DMart (Avenue Supermarts)", formats: ["dmart_brand", "imported"],
+  { key: "dmart", label: "DMart (Avenue Supermarts)", formats: ["dmart_brand", "imported", "compact"],
     pattern: /avenue\s*super\s*marts?|\bd\s*-?\s*mart\b/i },
-  { key: "delmonte", label: "Del Monte Foods", formats: ["delmonte"],
+  { key: "delmonte", label: "Del Monte Foods", formats: ["delmonte", "delmonte_wholesale"],
     pattern: /\bdel\s*-?\s*monte\b/i },
   // "APOLLO HEALTHCO LIMITED" on SOs.
   { key: "apollo", label: "Apollo Healthco", formats: ["apollo"],
     pattern: /\bapollo\b/i },
+  // The label files of 20 Dec 2026 (migration 152).
+  { key: "trent", label: "Trent Hypermarket", formats: ["trent_mrp", "trent_loose"],
+    pattern: /\btrent\b/i },
+  { key: "copack", label: "Co-packed brands (Natch, Alpino, Bajo)", formats: ["copack"],
+    pattern: /\b(?:natch|alpino|bajo)\b/i },
+  { key: "more", label: "More Retail", formats: ["more_munchin", "compact"],
+    pattern: /\bmore\s+retail\b|\baditya\s+birla\s+retail\b|\babrl\b/i },
+  { key: "handful", label: "Handful of Health", formats: ["hoh_loose"],
+    pattern: /\bhandful\s+of\s+health\b/i },
+  { key: "medplus", label: "MedPlus (EatRite)", formats: ["eatrite"],
+    pattern: /\bmed\s*plus\b/i },
+  { key: "scootsy", label: "Scootsy (Noice)", formats: ["noice"],
+    pattern: /\bscootsy\b/i },
+  // Not a customer: own-label and bulk rows, printed for whoever the job
+  // card's customer is when that customer has no row of its own for the article.
+  { key: "candor", label: "Candor own label / bulk (any customer)", formats: ["candor_own", "bulk", "compact"],
+    pattern: null },
 ];
+
+/** Candor's packing units as the label files print them — what a new row of a
+ *  layout with a packed-by block starts with. */
+export const CANDOR_UNITS = {
+  w202a: {
+    packer_name: "Candor Foods Private Limited",
+    packer_address: "W-202A MIDC, TTC Industrial Area, Khairne, Navi Mumbai,Thane, Maharashtra, India - 400710.",
+    packer_fssai: "10016022005363",
+  },
+  a185: {
+    packer_name: "Candor Foods Pvt. Ltd,",
+    packer_address: "A185, MIDC, TTC Industrial Area, Khairne,\nNavi Mumbai, Thane, Maharashtra - 400709.",
+    packer_fssai: "11521998000014",
+  },
+} as const;
+
+/** What a new article of each migration-152 layout starts with on the Carton
+ *  Labels screen (the label files' own text) — change what differs. */
+export const FORMAT_TEMPLATE: Partial<Record<LabelFormat, Partial<CartonLabelInput>>> = {
+  trent_mrp: {
+    packets_per_carton: 36, shelf_life_months: 4, packer_caption: "PROCESSED & PACKED BY",
+    packer_name: CANDOR_UNITS.w202a.packer_name,
+    packer_address: "W-202A MIDC, TTC Industrial Area, Khairne, Navi Mumbai, Navi Mumbai Municipal Corporation Vibhag A,\nThane, Maharashtra - 400710.",
+    packer_fssai: CANDOR_UNITS.w202a.packer_fssai,
+    marketer_name: "Trent Hypermarket Pvt. Ltd.",
+    marketer_address: "26th Floor,Vios Tower, New Cuffe Parade, Sewri – Chembur Road, Near\nImax Dome Theatre, Wadala, Mumbai, Maharashtra – 400 037.",
+    marketer_fssai: "10017022006910",
+    storage_text: "STORE IN A COOL & DRY PLACE. ONCE OPENED, STORE IN AN AIRTIGHT CONTAINER.",
+  },
+  trent_loose: {
+    pack_size_g: 1000, packets_per_carton: 10, shelf_life_months: 6, packer_caption: "IMPORTED, PACKED& MARKETED BY",
+    ...CANDOR_UNITS.w202a, storage_text: "STORE IN A COOL & DRY PLACE.",
+  },
+  copack: {
+    packets_per_carton: 24, shelf_life_months: 6, packer_caption: "Packed By", ...CANDOR_UNITS.a185,
+    country_of_origin: "INDIA", storage_text: "STORE IN A COOL, DRY & HYGIENIC PLACE.",
+  },
+  candor_own: {
+    packets_per_carton: 1, shelf_life_months: 6, packer_caption: "Process Packed & Marketed By",
+    packer_name: "Candor Foods Pvt. Ltd,",
+    packer_address: "PLOT NO,W202(A) MIDC, TTC Industrial Area, Khairne,\nNavi Mumbai, Thane, Maharashtra - 400710.",
+    packer_fssai: "10016022005363", country_of_origin: "INDIA", storage_text: "STORE IN A COOL, DRY & HYGIENIC PLACE.",
+  },
+  bulk: {
+    packets_per_carton: 1, shelf_life_months: 6, packer_name: "Candor Foods Pvt.Ltd.",
+    packer_address: "Plot No.A-185, TTC Industrial Area,MIDC,Kairne,Navi-Mumbai 400709 Maharashtra,India\nwww.candorfoods.in",
+    packer_fssai: "11521998000014",
+  },
+  compact: { packets_per_carton: 24, shelf_life_months: 6 },
+  more_munchin: {
+    packets_per_carton: 30, shelf_life_months: 6, packer_caption: "PACKED & MANUFACTURED BY",
+    packer_name: "CANDOR FOODS PVT. LTD.",
+    packer_address: "Plot No.A-185, TTC Industrial Area,MIDC,Kairne,Navi-Mumbai\n400709 Maharashtra,India   www.candorfoods.in",
+    packer_fssai: "11521998000014",
+  },
+  hoh_loose: {
+    pack_size_g: 1000, packets_per_carton: 1, shelf_life_months: 6, packer_caption: "PACKED BY",
+    packer_name: CANDOR_UNITS.w202a.packer_name,
+    packer_address: "W-202A MIDC, TTC\nIndustrial Area, Khairne, Navi Mumbai,Thane, Maharashtra, India - 400710.",
+    packer_fssai: CANDOR_UNITS.w202a.packer_fssai,
+    marketer_name: "Handful of Health pvt.ltd.",
+    marketer_address: "Plot No.A-101,TTC Industrial Area,MIDC,kairne,Navi-Mumbai\n400710 Maharashtra,India\nwww.handfulofhealth",
+    marketer_fssai: "11522998000380",
+  },
+  delmonte_wholesale: { pack_size_g: 200, packets_per_carton: 36, shelf_life_months: 12 },
+  eatrite: { pack_size_g: 500, packets_per_carton: 16, shelf_life_months: 6 },
+  noice: { pack_size_g: 90, packets_per_carton: 40, shelf_life_months: 4 },
+};
 
 /** What a new Apollo article starts with: the Arabian Dates 500 g carton's
  *  label (photo, 18 Dec 2026) — 24 packets, 9 months. */
@@ -192,7 +340,7 @@ export const APOLLO_TEMPLATE = {
 /** Which customer's carton sticker a job card prints, from its customer name. */
 export function cartonCustomerOf(customerName: string | null | undefined): CartonCustomer | null {
   const name = (customerName ?? "").replace(/\s+/g, " ").trim();
-  return name ? CARTON_CUSTOMERS.find((c) => c.pattern.test(name)) ?? null : null;
+  return name ? CARTON_CUSTOMERS.find((c) => c.pattern?.test(name)) ?? null : null;
 }
 
 /** What a new Del Monte article starts with on the Carton Labels screen: the

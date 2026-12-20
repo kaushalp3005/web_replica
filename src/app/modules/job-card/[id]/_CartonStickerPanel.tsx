@@ -1,8 +1,10 @@
 "use client";
 
 // Boxes printing tab, packing (FG) cards of a customer with a carton sticker
-// format (DMart, Del Monte, Apollo): print one sticker per shipper carton (101.6 mm
-// square; 101.6 x 50.8 mm for Apollo), each with its own QR.
+// format (DMart, Del Monte, Apollo, Trent, the co-packed brands, More, Handful of
+// Health, MedPlus, Scootsy) or of an article with an own-label / bulk row: print
+// one sticker per shipper carton (101.6 mm square; 101.6 x 50.8 mm for Apollo and
+// the 4 x 2 in stickers; 101.6 x 170 mm for Noice), each with its own QR.
 //
 // The article's sticker data (name as printed, MRP, packets per carton, shelf
 // life, importer / EAN) comes from the carton label master (Production →
@@ -38,7 +40,12 @@ const smallBtn =
   "hover:border-[var(--aws-navy)] disabled:opacity-50 disabled:cursor-not-allowed";
 const SHOWN = 20;
 
-export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
+export function CartonStickerPanel({ jobCardId, known = true }: {
+  jobCardId: number;
+  /** The card's customer has a sticker format of its own. When false the panel
+   *  shows only once the server has found an own-label row for the article. */
+  known?: boolean;
+}) {
   const canOpenMaster = useHasPermission("production", "carton_labels", null, "view");
   const canPrint = useHasPermission("production", "job_cards", "box_printing", "create");
   const [data, setData] = useState<JobCardCartonLabel | null>(null);
@@ -50,6 +57,7 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
   const [packingYmd, setPackingYmd] = useState(() => istTodayYmd());
   const [packets, setPackets] = useState("");
   const [cartons, setCartons] = useState("1");
+  const [poNumber, setPoNumber] = useState("");
   const [printing, setPrinting] = useState(false);
   const [reprinting, setReprinting] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -92,14 +100,18 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
     if (!label || !packetsOk) return null;
     return {
       net: netLine(label.label_format, label.pack_size_g, packetsN),
-      mrp: label.label_format === "dmart_brand" && label.mrp != null
+      mrp: (label.label_format === "dmart_brand" || label.label_format === "trent_mrp") && label.mrp != null
         ? `₹ ${money(label.mrp)} each × ${packetsN} = ₹ ${money(label.mrp * packetsN)}`
         : null,
     };
   }, [label, packetsN, packetsOk]);
 
-  // A customer with no sticker format: nothing to show on this card.
+  // A customer with no sticker format: nothing to show on this card — nor
+  // while loading (or if the read fails) for a customer not known to have one.
   if (data && data.reason === "no_format_for_customer") return null;
+  if (!known && !data) return null;
+  const printsMrp = label?.label_format === "dmart_brand" || label?.label_format === "trent_mrp";
+  const isNoice = label?.label_format === "noice";
 
   async function print() {
     if (!label) return;
@@ -110,7 +122,8 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
         throw new Error("Cartons to print must be a whole number from 1 to 500.");
       }
       // Check what the sticker needs BEFORE any box is made.
-      cartonSticker(label, { batchNo, packingYmd, packets: packetsN });
+      cartonSticker(label, { batchNo, packingYmd, packets: packetsN, poNumber });
+      if (isNoice && !poNumber.trim()) throw new Error("Type the PO number — the Noice label prints it.");
     } catch (e) {
       setMsg({ kind: "err", text: e instanceof Error ? e.message : "Check the form." });
       return;
@@ -121,7 +134,7 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
       made = await mintCartons(jobCardId, { count, packets: packetsN, batch_no: batchNo, packed_on: packingYmd });
       const { printCartonStickers } = await import("./_cartonLabelPrint");
       await printCartonStickers(made.label, made.cartons.map((c) => ({
-        batchNo: made!.batch_no, packingYmd: made!.packed_on, packets: made!.packets, boxId: c.box_id,
+        batchNo: made!.batch_no, packingYmd: made!.packed_on, packets: made!.packets, boxId: c.box_id, poNumber,
       })));
       const nos = made.cartons.map((c) => c.carton_no).filter((n): n is number => n != null);
       const range = nos.length ? ` (Box ${nos[0]}${nos.length > 1 ? `–${nos[nos.length - 1]}` : ""})` : "";
@@ -143,11 +156,16 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
   async function reprint(c: CartonBox) {
     if (!label) return;
     setMsg(null);
+    // The PO number is not kept with the box: a Noice reprint prints the one in the form.
+    if (isNoice && !poNumber.trim()) {
+      setMsg({ kind: "err", text: "Type the PO number above first — the Noice label prints it." });
+      return;
+    }
     setReprinting(c.box_id);
     try {
       const { printCartonStickers } = await import("./_cartonLabelPrint");
       await printCartonStickers(label, [{
-        batchNo: c.batch_code ?? "", packingYmd: c.packed_on ?? "", packets: Number(c.units), boxId: c.box_id,
+        batchNo: c.batch_code ?? "", packingYmd: c.packed_on ?? "", packets: Number(c.units), boxId: c.box_id, poNumber,
       }]);
       setMsg({ kind: "ok", text: `Sent ${c.box_id} to the printer again.` });
     } catch (e) {
@@ -179,7 +197,7 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
         <p className="text-[12px] italic text-[var(--text-muted)]">Loading…</p>
       ) : data.reason === "master_not_installed" ? (
         <p className="text-[13px] text-[var(--text-primary)]">
-          Carton stickers aren&apos;t set up on this server&apos;s database yet — migrations 143 and 144 (carton label master) have to be run first.
+          Carton stickers aren&apos;t set up on this server&apos;s database yet — migrations 143, 144 and 152 (carton label master) have to be run first.
         </p>
       ) : !label ? (
         <p className="text-[13px] text-[var(--text-primary)]">
@@ -196,7 +214,8 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
             <div className="font-semibold break-words">{label.name_on_label}</div>
             <div className="text-[var(--text-secondary)] mt-0.5 flex flex-wrap gap-x-4 gap-y-0.5">
               <span>{LABEL_FORMAT_NAME[label.label_format]}</span>
-              {label.label_format === "dmart_brand" && label.mrp != null ? <span>MRP ₹ {money(label.mrp)}</span> : null}
+              {printsMrp && label.mrp != null ? <span>MRP ₹ {money(label.mrp)}</span> : null}
+              {label.article_no ? <span>Article {label.article_no}</span> : null}
               {label.ean_code ? <span>EAN {label.ean_code}</span> : null}
               <span>Shelf life {label.shelf_life_months} months</span>
             </div>
@@ -222,12 +241,19 @@ export function CartonStickerPanel({ jobCardId }: { jobCardId: number }) {
               <input className={`${input} no-spinner`} type="number" inputMode="numeric" min={1} max={500} step={1}
                 value={cartons} onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setCartons(e.target.value)} />
             </label>
+            {isNoice ? (
+              <label className={fieldLabel}>
+                PO number (as printed)
+                <input className={input} value={poNumber} maxLength={30} autoComplete="off"
+                  placeholder="e.g. CADPO240208" onChange={(e) => setPoNumber(e.target.value)} />
+              </label>
+            ) : null}
           </div>
 
           <dl className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-1 text-[12px]">
             <div><dt className="inline text-[var(--text-secondary)]">Use by: </dt><dd className="inline font-semibold">{useBy || "—"}</dd></div>
             <div className="break-words"><dt className="inline text-[var(--text-secondary)]">Net: </dt><dd className="inline font-semibold">{preview?.net ?? "—"}</dd></div>
-            {label.label_format === "dmart_brand" ? (
+            {printsMrp ? (
               <div className="break-words"><dt className="inline text-[var(--text-secondary)]">MRP: </dt><dd className="inline font-semibold">{preview?.mrp ?? "—"}</dd></div>
             ) : null}
           </dl>

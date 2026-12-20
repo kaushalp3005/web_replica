@@ -1,8 +1,8 @@
 "use client";
 
 // Prints the customer carton stickers (cartonLabel.ts) for a packing card: one
-// sticker per carton (101.6 mm square; 101.6 x 50.8 mm for Apollo), one per
-// page, each with its own QR —
+// sticker per carton (101.6 mm square; 101.6 x 50.8 mm for Apollo and the two
+// 4 x 2 in stickers; 101.6 x 170 mm for Noice), one per page, each with its own QR —
 // the carton's box id (sfg_box item_type 'fg', minted on the server). Printed
 // through the same hidden-iframe print as the box labels
 // (_qrStickerPrint.printHtml). The printer's label stock must be set to the
@@ -14,9 +14,10 @@
 
 import QRCode, { type QRCodeToStringOptions } from "qrcode";
 import {
-  ARIAL_FONT, DMART_MEDIUM_FAMILY, cartonSticker, cartonStickerDocument, cartonStickerSvg, stickerHeightMm,
+  ARIAL_FONT, DMART_MEDIUM_FAMILY, cartonSticker, cartonStickerDocument, stickerHeightMm,
   type CartonLabelData, type CartonPrintInput, type Measure,
 } from "./cartonLabel";
+import { bigArtDefs, isBigArtFormat, stickerSvg, type BigArt, type BigArtFormat } from "./cartonLabelFormats";
 import { FSSAI_LOGO_SVG, HANDLING_ICONS_SVG, STACKING_HEIGHT_SVG } from "./cartonLabelArt";
 import {
   DM_BORDER, DM_CANDOR_LOGO, DM_FSSAI_DEFS, DM_HANDLING_ICONS, DM_STACKING, DM_VEG_MARK,
@@ -62,6 +63,14 @@ function hasFont(family: string): boolean {
   });
 }
 
+/** The finished artwork of a layout that has one (200–340 KB each, so each is
+ *  its own chunk, fetched only when that layout prints). */
+async function loadBigArt(format: BigArtFormat): Promise<BigArt> {
+  if (format === "delmonte_wholesale") return (await import("./cartonLabelArtDelmonteWholesale")).ART;
+  if (format === "eatrite") return (await import("./cartonLabelArtEatrite")).ART;
+  return (await import("./cartonLabelArtNoice")).ART;
+}
+
 /** One sticker per carton, in the order given; each input carries its boxId.
  *  Throws (with a message for the operator) when an input is incomplete. */
 export async function printCartonStickers(row: CartonLabelData, cartons: CartonPrintInput[]): Promise<void> {
@@ -74,8 +83,11 @@ export async function printCartonStickers(row: CartonLabelData, cartons: CartonP
   for (let i = 0; i < cartons.length; i++) {
     const sticker = cartonSticker(row, cartons[i]);
     const qr = sticker.boxId ? await QRCode.toString(sticker.boxId, QR_OPTS) : null;
-    svgs.push(cartonStickerSvg(sticker, measure, ART, qr, fauxMedium));
+    svgs.push(stickerSvg(sticker, measure, ART, qr, fauxMedium));
     if ((i + 1) % 100 === 0) await yieldToMain(); // keep the app responsive at scale
   }
-  await printHtml(cartonStickerDocument(svgs, stickerHeightMm(row.label_format)));
+  // An artwork layout's stickers all <use> the one copy the document carries.
+  const format = row.label_format;
+  const shared = isBigArtFormat(format) ? bigArtDefs(format, await loadBigArt(format)) : "";
+  await printHtml(cartonStickerDocument(svgs, stickerHeightMm(format), shared));
 }

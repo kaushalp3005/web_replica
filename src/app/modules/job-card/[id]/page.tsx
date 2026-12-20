@@ -2979,11 +2979,14 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
         </div>
       ) : null}
 
-      {/* Packaging (FG) cards for a customer with a carton sticker format
-          (DMart, Del Monte): print the shipper-carton stickers. Producer cards
-          box their SFG below instead, so the panel stays off them. */}
-      {!isProducer && cartonCustomerOf(detail.customer_name) ? (
-        <CartonStickerPanel jobCardId={jcId} />
+      {/* Packaging (FG) cards: print the shipper-carton stickers — the
+          customer's own format (DMart, Del Monte, Trent, …) or, for any
+          customer, the article's own-label / bulk row. The panel hides itself
+          when the card has neither; `known` lets it show while it loads only
+          for a customer that has a format. Producer cards box their SFG below
+          instead, so the panel stays off them. */}
+      {!isProducer ? (
+        <CartonStickerPanel jobCardId={jcId} known={!!cartonCustomerOf(detail.customer_name)} />
       ) : null}
 
       {/* Same box-scan feature as the Raw Material tab (store / list / ✕ delete /
