@@ -466,7 +466,11 @@ export const ROLE_MODULE_SCOPE: Record<string, string[]> = {
   // list alone and never consults adminOnly, so a scope entry makes a tile
   // visible to that role regardless of the flag. Re-add it here (and grant
   // bom.view in the database) when planners are meant to have it.
-  planner:       ["production/so-creation", "production/planning", "production/plan-list", "production/prod-indents", "job-card"],
+  // …plus Carton Labels (the carton label master): backend migration 160 grants
+  // planner and production_head production.carton_labels.{view,create,update}.
+  // production_head needs no entry here: it is not a scoped role, so the
+  // permission alone shows it the tile.
+  planner:       ["production/so-creation", "production/planning", "production/plan-list", "production/prod-indents", "production/carton-labels", "job-card"],
   floor_manager: ["job-card"],
   // Stock take is the whole job for this role, so it is scoped to that one tile.
   // Listed here as well as in the tile's allowedRoles because a user holding
