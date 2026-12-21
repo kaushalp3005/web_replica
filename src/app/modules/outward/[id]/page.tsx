@@ -18,6 +18,12 @@
 //
 // ✕ takes a box off the outward only: the box itself is untouched in sfg_box,
 // so scanning its sticker saves it again.
+//
+// Print DC prints the delivery challan and gate pass (dc/[id]) in the inter-unit
+// transfer's format. A transfer goes to one of our own sites; an outward goes to
+// a customer, so Print DC first asks for the customer's name and address and for
+// the site the goods leave from, and saves them on the outward (PUT …/dc). They
+// come back filled in on a reprint, to be checked or corrected before printing.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -25,10 +31,13 @@ import { QrScanBox } from "@/components/QrScanBox";
 import { useMe, useRequireAuth, useRequireModuleAccess, useHasPermission } from "@/lib/user";
 import { parseBoxQr } from "@/lib/box-scan";
 import {
-  getOutward, lookupOutwardBox, OutwardApiError, removeOutwardBox, saveOutwardBox,
-  type OutwardBox, type OutwardDetail, type ScannedBox,
+  getOutward, lookupOutwardBox, OutwardApiError, removeOutwardBox, saveOutwardBox, saveOutwardDc,
+  type OutwardBox, type OutwardDc, type OutwardDetail, type ScannedBox,
 } from "@/lib/outward";
-import { checkGross, formatKg } from "@/lib/outward-rules";
+import {
+  checkDcForm, checkGross, formatKg, MAX_CUSTOMER_ADDRESS, MAX_CUSTOMER_NAME, type DcFormInput,
+} from "@/lib/outward-rules";
+import { canonicalSite, displaySite, siteAddress, TO_SITES } from "@/lib/sites";
 import { OutwardChrome, formatWhen, PLAIN_BTN, PRIMARY_BTN } from "../_chrome";
 
 const NOTICE_MS = 4000;
@@ -42,6 +51,24 @@ const NOTICE_STYLE: Record<"ok" | "warn" | "err", string> = {
 };
 
 const TYPE_LABEL: Record<string, string> = { fg: "FG carton", sfg: "SFG / WIP box", rm: "RM box" };
+
+// The site last printed from on this device: the next outward's Print DC starts
+// with it, since a gate sends out from the same site all day.
+const FROM_SITE_KEY = "outward.dc.fromSite";
+
+/** `raw` as one of the sites goods can leave from, or "" when it is not one. */
+function fromSiteOption(raw: string | null | undefined): string {
+  const site = canonicalSite(raw);
+  return TO_SITES.includes(site) ? site : "";
+}
+
+function lastFromSite(): string {
+  try {
+    return fromSiteOption(window.localStorage.getItem(FROM_SITE_KEY));
+  } catch {
+    return ""; // storage blocked: the operator picks the site
+  }
+}
 
 function message(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
@@ -80,6 +107,7 @@ export default function OutwardDetailPage() {
   const [lookingUp, setLookingUp] = useState<string | null>(null);
   const [typedCode, setTypedCode] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
+  const [showDc, setShowDc] = useState(false);
   // True from a scan until its prompt is closed: further scans are ignored.
   const busyRef = useRef(false);
   const noticeTimer = useRef<number | null>(null);
@@ -139,6 +167,28 @@ export default function OutwardDetailPage() {
     closePrompt();
   }, [flash, closePrompt]);
 
+  // Print DC. Scans are ignored while its dialog is open, as with the weight prompt.
+  const openDc = useCallback(() => {
+    if (busyRef.current) return; // a scan is being looked up
+    busyRef.current = true;
+    setNotice(null);
+    setShowDc(true);
+  }, []);
+
+  const closeDc = useCallback(() => {
+    setShowDc(false);
+    busyRef.current = false;
+  }, []);
+
+  const openDcPrint = useCallback(() => {
+    router.push(`/modules/outward/dc/${outwardId}`);
+  }, [router, outwardId]);
+
+  const onDcSaved = useCallback((dc: OutwardDc) => {
+    setOutward((o) => (o ? { ...o, ...dc } : o));
+    openDcPrint(); // the dialog stays up, saying so, until the print page opens
+  }, [openDcPrint]);
+
   const remove = useCallback(async (cartonId: string) => {
     if (!window.confirm(`Remove box ${cartonId} from this outward?\n\nThe box itself isn't deleted — scanning its sticker saves it again.`)) return;
     setRemoving(cartonId);
@@ -189,13 +239,30 @@ export default function OutwardDetailPage() {
       ) : (
         <>
           <section className="bg-white border border-[var(--aws-border)] rounded-md shadow-[0_1px_1px_rgba(0,28,36,0.18)] p-4 mb-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h1 className="text-[20px] leading-[26px] font-semibold text-[var(--text-primary)]">
                 Invoice {outward.invoice_number}
               </h1>
-              <span className="text-[12px] text-[var(--text-muted)]">
-                Outward #{outward.outward_id} · opened {formatWhen(outward.created_at)} by {outward.created_by}
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-[12px] text-[var(--text-muted)]">
+                  Outward #{outward.outward_id} · opened {formatWhen(outward.created_at)} by {outward.created_by}
+                </span>
+                {/* Someone who can only view prints a challan whose customer is
+                    already saved; entering the customer needs create. */}
+                {canCreate || outward.customer_name ? (
+                  <button
+                    type="button"
+                    className={PLAIN_BTN}
+                    onClick={canCreate ? openDc : openDcPrint}
+                    disabled={outward.boxes.length === 0}
+                    title={outward.boxes.length === 0
+                      ? "Scan a box first: the delivery challan lists the boxes."
+                      : "Print the delivery challan and gate pass"}
+                  >
+                    Print DC
+                  </button>
+                ) : null}
+              </div>
             </div>
             <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-4 gap-y-3">
               <Detail label="Vehicle" value={outward.vehicle_number} />
@@ -205,6 +272,22 @@ export default function OutwardDetailPage() {
               <Detail label="LR number" value={outward.lr_number} />
               <Detail label="Empty carton" value={`${formatKg(outward.empty_carton_weight)} kg`} />
             </dl>
+            {outward.customer_name ? (
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 mt-3 pt-3 border-t border-[var(--surface-divider)]">
+                <Detail
+                  label="Customer"
+                  value={(
+                    <>
+                      {outward.customer_name}
+                      <span className="block text-[12px] text-[var(--text-secondary)] whitespace-pre-line">
+                        {outward.customer_address}
+                      </span>
+                    </>
+                  )}
+                />
+                <Detail label="Sent from" value={displaySite(outward.from_site)} />
+              </dl>
+            ) : null}
           </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)] gap-4 items-start">
@@ -328,6 +411,8 @@ export default function OutwardDetailPage() {
               onGone={(text) => { flash({ kind: "warn", text }); closePrompt(); }}
             />
           ) : null}
+
+          {showDc ? <DcDialog outward={outward} onCancel={closeDc} onSaved={onDcSaved} /> : null}
         </>
       )}
     </OutwardChrome>
@@ -424,6 +509,111 @@ function GrossWeightDialog({ outwardId, box, emptyCartonWeight, onCancel, onSave
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" className={PLAIN_BTN} onClick={onCancel} disabled={saving}>Cancel</button>
           <button type="submit" className={PRIMARY_BTN} disabled={saving}>{saving ? "Saving…" : "Save box"}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+// ── Print DC: the customer and the site ─────────────────────────────────────
+
+function DcField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="block text-[12px] font-semibold text-[var(--text-secondary)] mb-1">
+        {label} <span className="text-[var(--aws-error)]">*</span>
+      </span>
+      {children}
+    </label>
+  );
+}
+
+function DcDialog({ outward, onCancel, onSaved }: {
+  outward: OutwardDetail;
+  onCancel: () => void;
+  /** Saved: the caller opens the print page. */
+  onSaved: (dc: OutwardDc) => void;
+}) {
+  // What was saved before, to check or correct; a first print starts with the
+  // site this device last printed from.
+  const [form, setForm] = useState<DcFormInput>(() => ({
+    customerName: outward.customer_name ?? "",
+    customerAddress: outward.customer_address ?? "",
+    fromSite: fromSiteOption(outward.from_site) || lastFromSite(),
+  }));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const set = (key: keyof DcFormInput) =>
+    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+      setForm((f) => ({ ...f, [key]: e.target.value }));
+      setError(null);
+    };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !saving) onCancel(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel, saving]);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (saving) return;
+    const checked = checkDcForm(form);
+    if (!checked.ok) { setError(checked.message); return; }
+    setSaving(true);
+    setError(null);
+    try {
+      const saved = await saveOutwardDc(outward.outward_id, checked.body);
+      try { window.localStorage.setItem(FROM_SITE_KEY, checked.body.from_site); } catch { /* not remembered */ }
+      onSaved(saved); // leaves `saving` set: the print page is opening
+    } catch (err) {
+      setError(message(err, "Couldn't save the delivery challan details."));
+      setSaving(false);
+    }
+  }
+
+  const fromAddress = siteAddress(form.fromSite);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/45 flex items-start sm:items-center justify-center p-3 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="dc-title">
+      <form onSubmit={submit} noValidate className="bg-white rounded-md shadow-xl w-full max-w-[520px] p-4 sm:p-5">
+        <h2 id="dc-title" className="text-[16px] font-semibold text-[var(--text-primary)]">Print delivery challan</h2>
+        <p className="text-[12px] text-[var(--text-secondary)] mt-1 mb-4">
+          Invoice {outward.invoice_number} · {outward.totals.boxes} boxes · net {formatKg(outward.totals.net_weight)} kg.
+          The challan and gate pass are printed to the customer below.
+        </p>
+
+        <div className="grid grid-cols-1 gap-3">
+          <DcField label="Customer name">
+            <input className="form-input" autoFocus value={form.customerName} onChange={set("customerName")}
+              maxLength={MAX_CUSTOMER_NAME} placeholder="As it should print on the challan" />
+          </DcField>
+          <DcField label="Customer address">
+            <textarea className="form-input !h-auto !py-2 leading-[18px]" rows={4} value={form.customerAddress}
+              onChange={set("customerAddress")} maxLength={MAX_CUSTOMER_ADDRESS}
+              placeholder="Delivery address, with city and PIN code" />
+          </DcField>
+          <DcField label="Sent from">
+            <select className="form-input" value={form.fromSite} onChange={set("fromSite")}>
+              <option value="">Choose our site the goods leave from</option>
+              {TO_SITES.map((site) => <option key={site} value={site}>{displaySite(site)}</option>)}
+            </select>
+          </DcField>
+        </div>
+        {form.fromSite ? (
+          <p className="text-[12px] text-[var(--text-muted)] mt-1">
+            {fromAddress || "No address on file for this site: the challan prints its name only."}
+          </p>
+        ) : null}
+
+        {error ? (
+          <div role="alert" className={`mt-3 border text-[13px] rounded-[2px] px-3 py-2 ${NOTICE_STYLE.err}`}>{error}</div>
+        ) : null}
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" className={PLAIN_BTN} onClick={onCancel} disabled={saving}>Cancel</button>
+          <button type="submit" className={PRIMARY_BTN} disabled={saving}>{saving ? "Opening…" : "Save and print"}</button>
         </div>
       </form>
     </div>

@@ -5,13 +5,17 @@
 // operator types its gross weight, and the server saves it against the invoice
 // with net = gross − empty carton weight.
 //
+// An outward prints a delivery challan and gate pass (app/modules/outward/dc).
+// The customer's name and address and the site the goods leave from are asked
+// for at Print DC and kept on the outward (PUT …/dc).
+//
 // Every failure surfaces as OutwardApiError carrying the HTTP status, the
 // server's error code and its message, so a screen can tell a box already saved
 // (duplicate_box) or an invoice that already has an outward (invoice_exists,
 // with its outward_id) from a real outage.
 
 import { apiFetch } from "./auth";
-import type { OutwardCreate } from "./outward-rules";
+import type { DcSave, OutwardCreate } from "./outward-rules";
 
 const BASE = "/api/v1/outward";
 
@@ -58,7 +62,21 @@ export interface OutwardBox {
   scanned_at: string;
 }
 
-export interface OutwardDetail extends Outward {
+/** What the delivery challan prints that the outward is not opened with. All
+ *  null until Print DC is first used. */
+export interface OutwardDc {
+  /** Who the goods go to: the challan's TO. */
+  customer_name: string | null;
+  /** As typed; may be several lines. */
+  customer_address: string | null;
+  /** Our site the goods leave from, by its canonical name (lib/sites). */
+  from_site: string | null;
+  /** False on a server without migration 161, where Print DC cannot save. */
+  dc_ready: boolean;
+}
+
+// Partial: a server from before Print DC sends none of the challan fields.
+export interface OutwardDetail extends Outward, Partial<OutwardDc> {
   boxes: OutwardBox[];
 }
 
@@ -171,4 +189,12 @@ export async function removeOutwardBox(outwardId: number, cartonId: string): Pro
   const res = await apiFetch(`${BASE}/${outwardId}/boxes/${encodeURIComponent(cartonId)}`, { method: "DELETE" });
   if (!res.ok) return fail(res, `Couldn't remove box ${cartonId}.`);
   return (await res.json()) as { removed: string; totals: OutwardTotals };
+}
+
+/** Keep the customer and the site the delivery challan prints. Saving again
+ *  replaces them. */
+export async function saveOutwardDc(outwardId: number, body: DcSave): Promise<OutwardDc> {
+  const res = await apiFetch(`${BASE}/${outwardId}/dc`, { method: "PUT", body: JSON.stringify(body) });
+  if (!res.ok) return fail(res, "Couldn't save the delivery challan details.");
+  return (await res.json()) as OutwardDc;
 }
