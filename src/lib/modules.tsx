@@ -188,6 +188,20 @@ function DebtorsCollectionIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+function OutwardIcon(props: SVGProps<SVGSVGElement>) {
+  // A loaded truck leaving - goods going out on an invoice. Deliberately unlike
+  // Inter-Unit Transfer's two-way arrows and Customer Returns' incoming carton.
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M2 6h11v10H2z" />
+      <path d="M13 9h4l4 4v3h-8z" />
+      <circle cx="6.5" cy="17.5" r="1.8" />
+      <circle cx="17" cy="17.5" r="1.8" />
+      <path d="M5 9.5h5M5 12.5h3" />
+    </svg>
+  );
+}
+
 export const MODULES: ModuleItem[] = [
   {
     title: "Purchase",
@@ -272,6 +286,27 @@ export const MODULES: ModuleItem[] = [
     // still turns away anyone who is neither admin, an approver nor the store team.
     allowedRoles: ["inventory_manager", "inventory_manager_substitute"],
     Icon: TransferIcon,
+  },
+  {
+    title: "Outward",
+    description:
+      "Send boxes out against an invoice: enter the invoice, transport details and empty carton weight, then scan each box QR and type its gross weight. Net weight is worked out and saved with the article.",
+    badge: "Logistics",
+    stat: "Invoice · Scan boxes · Net weight",
+    route: "outward",
+    implemented: true,
+    // Admins plus the `outward` role, and nobody else. allowedRoles covers a
+    // holder whose other roles are unscoped; ROLE_MODULE_ADDS (below) covers one
+    // who also holds a scoped role, or holds nothing else. Unlike Stock Take and
+    // Debtors Collection this role is NOT in ROLE_MODULE_SCOPE: it can be given
+    // to someone who already has other work here (stores, inventory,
+    // production), and a scope entry would hide that person's other tiles.
+    //
+    // This mirrors, and does not replace, the real gate: backend migration 157
+    // grants outward.{view,create} to this role (156 gave them to admins), and
+    // every /api/v1/outward/* endpoint requires one of them.
+    allowedRoles: ["outward"],
+    Icon: OutwardIcon,
   },
   {
     title: "Customer Returns",
@@ -452,13 +487,43 @@ export const ROLE_MODULE_SCOPE: Record<string, string[]> = {
   qc_inspector:  ["qc"],
 };
 
+// ── Add-on roles ────────────────────────────────────────────────────────────
+// Roles that ADD routes to whatever else their holder may see. A scoped role
+// (above) narrows its holder to its own list, which is right for a role that is
+// someone's whole job and wrong for one handed out on top of another: given to
+// an inventory manager, a scoped `outward` would hide Purchase and Transfer.
+//
+// Next to other roles an add-on role never scopes its holder. What it does, for
+// a holder who:
+//   * also has a scoped role (store_head + outward): its routes join that
+//     scope, which would otherwise ignore the tile's allowedRoles;
+//   * has only unscoped roles (inventory_manager + outward): nothing here —
+//     the user stays unscoped and the tile's allowedRoles shows it;
+//   * has nothing but add-on roles (a dispatch clerk with outward alone): the
+//     user is scoped to these routes, like any other single-module role.
+// A route listed here must also name its role in the tile's allowedRoles.
+export const ROLE_MODULE_ADDS: Record<string, string[]> = {
+  outward: ["outward"],
+};
+
 /** The routes a scoped user may see, or `null` when the user is not scoped (in
  *  which case the caller applies the default adminOnly/allowedRoles rules).
- *  Admins are never scoped. */
+ *  Admins are never scoped. Add-on roles (ROLE_MODULE_ADDS) widen a scope and,
+ *  held alone, are one. */
 export function scopedRoutesFor(roles: string[], isAdmin: boolean): string[] | null {
   if (isAdmin) return null;
-  const routes = [...new Set(roles.flatMap((r) => ROLE_MODULE_SCOPE[r] ?? []))];
+  const scoped = roles.flatMap((r) => routesOf(ROLE_MODULE_SCOPE, r));
+  const onlyAddOns = roles.length > 0 && roles.every((r) => Object.hasOwn(ROLE_MODULE_ADDS, r));
+  if (scoped.length === 0 && !onlyAddOns) return null;
+  const added = roles.flatMap((r) => routesOf(ROLE_MODULE_ADDS, r));
+  const routes = [...new Set([...scoped, ...added])];
   return routes.length > 0 ? routes : null;
+}
+
+// A role's own entry in one of the maps above. An own-property read, so a role
+// name is never matched against something every object carries ("toString").
+function routesOf(map: Record<string, string[]>, role: string): string[] {
+  return Object.hasOwn(map, role) ? map[role] : [];
 }
 
 /** Whether a user may see/enter route `key` — a top-level tile route

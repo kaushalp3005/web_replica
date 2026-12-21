@@ -46,10 +46,15 @@ export function QrScanBox({
   onResult,
   title = "Scan QR",
   idleHint = "Start the camera and centre a QR code inside the box.",
+  autoStart = false,
 }: {
   onResult?: (value: string) => void;
   title?: string;
   idleHint?: string;
+  /** Open the camera as soon as the scanner is shown (Outward: the camera opens
+   *  once the outward is saved). If the browser refuses, the Start camera button
+   *  is still there. */
+  autoStart?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null); // offscreen decode buffer
@@ -260,6 +265,12 @@ export function QrScanBox({
 
   // Stop the stream + RAF loop on unmount (e.g. leaving the page/tab).
   useEffect(() => stop, [stop]);
+
+  // Deferred past the effect body because start() sets state. A start that the
+  // unmount above (or a newer start) overtakes gives up on its own (genRef).
+  useEffect(() => {
+    if (autoStart) queueMicrotask(() => { void start(); });
+  }, [autoStart, start]);
 
   const live = state === "scanning" || state === "starting";
 
