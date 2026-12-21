@@ -43,7 +43,7 @@ import {
 import { GRID_HEAD_ROW, GRID_TABLE, GRID_TD, GRID_TH, GRID_WRAP } from "@/lib/gridTable";
 import { friendlyApiError } from "@/lib/apiErrors";
 import {
-  PRODUCTION_FLOORS, allowedFloorsFor as allowedFloorsIn, normaliseFloor, type FloorRule,
+  PRODUCTION_FLOORS, allowedFloorsFor as allowedFloorsIn, bomDefaultFloor, bomFloorsOffered, normaliseFloor, type FloorRule,
 } from "@/lib/floorChoices";
 import type { UserScope } from "@/lib/user";
 
@@ -135,6 +135,21 @@ export interface CardOverride {
   /** BOM materials list (read-only on the planning card). Loaded alongside
    *  process steps in ensureStepsLoaded. Empty array when no BOM exists. */
   bomLines?: BomLineRow[];
+  /** bom_header.floors as stored (free text, one entry per floor). Step floors
+   *  are pre-filled from it when it names exactly one floor of the factory. */
+  bomFloors?: string[];
+}
+
+// Pre-fill the floor of every step that has none from the article's BOM. Only
+// blank floors are touched, so a floor the planner picked is never overwritten,
+// and what is filled in lives on this card (this process order) only.
+function seedStepFloors(
+  steps: PlanStep[] | undefined, bomFloors: string[] | undefined, allowed: readonly string[],
+): PlanStep[] | undefined {
+  if (!steps?.length) return steps;
+  const floor = bomDefaultFloor(bomFloors, allowed);
+  if (!floor || steps.every((s) => !!s.floor)) return steps;
+  return steps.map((s) => (s.floor ? s : { ...s, floor }));
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -487,6 +502,9 @@ export function usePlanBuilder(opts: {
         // Factory cleared → no floors are valid until a factory is picked.
         steps = steps.map((s) => (s.floor ? { ...s, floor: null } : s));
       }
+      if (factory) {
+        steps = seedStepFloors(steps, cur.bomFloors, allowedFloorsFor(scope, factory, { anyFloorInFactory }));
+      }
       const nm = new Map(m);
       nm.set(id, { ...cur, factory, steps });
       return nm;
@@ -545,6 +563,10 @@ export function usePlanBuilder(opts: {
         std_time_min: r.std_time_min ?? null,
         loss_pct: r.loss_pct ?? null,
       }));
+      const rawFloors = (data.bom as { floors?: unknown } | undefined)?.floors;
+      const bomFloors = Array.isArray(rawFloors)
+        ? rawFloors.map((f) => String(f ?? "").trim()).filter(Boolean)
+        : [];
       const rawLines = (data.bom?.lines ?? []) as Array<Record<string, unknown>>;
       const bomLines: BomLineRow[] = rawLines
         .filter((l) => !(l.is_removed === true))
@@ -572,12 +594,15 @@ export function usePlanBuilder(opts: {
         const prev = m.get(id) ?? {};
         nm.set(id, {
           ...prev,
-          steps,
+          steps: prev.factory
+            ? seedStepFloors(steps, bomFloors, allowedFloorsFor(scope, prev.factory, { anyFloorInFactory }))
+            : steps,
           stepsLoaded: true,
           stepsLoading: false,
           bomNote: data.bom?.bom_note ?? null,
           bomId: data.bom?.bom_id ?? null,
           bomLines,
+          bomFloors,
         });
         return nm;
       });
@@ -596,7 +621,7 @@ export function usePlanBuilder(opts: {
         return nm;
       });
     }
-  }, []);
+  }, [scope, anyFloorInFactory]);
 
   // Reload a single card's steps from the BOM, leaving every other card's
   // state alone. Used by the per-card refresh button when the operator
@@ -657,7 +682,7 @@ export function usePlanBuilder(opts: {
       selectedRows.map((r) => (r.entity || "").toLowerCase()).filter(Boolean),
     );
     if (rowEntities.size > 1) {
-      onToast("Selected articles span CFPL and CDPL — create a separate plan per entity.");
+      onToast("Selected articles span CFPL and CDPL — create a separate process order per entity.");
       return false;
     }
     const planEntity = rowEntities.size === 1 ? [...rowEntities][0] : entity;
@@ -665,7 +690,7 @@ export function usePlanBuilder(opts: {
     // scoped to one entity). With "All" selected AND rows without an entity,
     // there's nothing to scope to — tell the operator.
     if (!planEntity) {
-      onToast("Pick an entity (CFPL or CDPL) before creating a plan.");
+      onToast("Pick an entity (CFPL or CDPL) before creating a process order.");
       return false;
     }
     // Every selected card must have a factory (it drives the card's warehouse).
@@ -676,7 +701,7 @@ export function usePlanBuilder(opts: {
       if (!cardCfgRef.current.get(r.fulfillment_id)?.factory) missingFactory += 1;
     }
     if (missingFactory > 0) {
-      onToast(`Pick a factory for ${missingFactory} card${missingFactory === 1 ? "" : "s"} before creating the plan.`);
+      onToast(`Pick a factory for ${missingFactory} card${missingFactory === 1 ? "" : "s"} before creating the process order.`);
       return false;
     }
 
@@ -810,8 +835,8 @@ export function usePlanBuilder(opts: {
       if (failures.length === 0) {
         onToast(
           createdIds.length === 1
-            ? `Plan ${createdIds[0]} created.`
-            : `Created ${createdIds.length} plans (${createdIds.join(", ")}).`,
+            ? `Process Order ${createdIds[0]} created.`
+            : `Created ${createdIds.length} process orders (${createdIds.join(", ")}).`,
         );
         clearAllSelection();
         return true;
@@ -822,12 +847,12 @@ export function usePlanBuilder(opts: {
       for (const fid of doneFids) deselect(fid);
       onToast(
         createdIds.length
-          ? `Created ${createdIds.length} plan(s); ${failures.length} group(s) failed — ${failures[0]}`
-          : `Create plan failed: ${failures[0]}`,
+          ? `Created ${createdIds.length} process order(s); ${failures.length} group(s) failed — ${failures[0]}`
+          : `Create process order failed: ${failures[0]}`,
       );
       return false;
     } catch (e) {
-      onToast(`Create plan failed: ${friendlyApiError(e)}`);
+      onToast(`Create process order failed: ${friendlyApiError(e)}`);
       return false;
     } finally {
       setCreatingPlan(false);
@@ -952,7 +977,7 @@ export function SelectedArticlesPanel({
             {selectedIds.size}
           </span>
           <span className="text-[11px] uppercase tracking-wide font-bold text-[var(--text-secondary)]">
-            Selected for plan
+            Selected for process order
           </span>
           <span className="text-[11px] text-[var(--text-muted)] whitespace-nowrap">
             · {groups.length} SO{groups.length === 1 ? "" : "s"}
@@ -1429,7 +1454,15 @@ function SelectedCard({
       {isExpanded ? (
         <tr>
         <td colSpan={PANEL_COLUMNS} className="border border-[var(--aws-border)] p-0 text-left">
-        <div className="border-t-2 border-[var(--aws-orange)] p-3 bg-white">
+        <div
+          className={[
+            "border-t-2 border-[var(--aws-orange)] p-3 bg-[var(--surface-subtle)]",
+            // Two halves on a wide screen: BOM materials on the left, processes
+            // and floors on the right (DOM order keeps processes first when
+            // they stack on a narrow screen). One full-width panel without steps.
+            showSteps ? "grid grid-cols-1 gap-3 lg:grid-cols-2 lg:items-start" : "",
+          ].join(" ")}
+        >
           {/* Process steps (the editable process route). Hidden when
               showSteps is false — the SO-Creation plan-builder derives routing
               from the SFG stage, not a hand-edited route, so this section is
@@ -1443,6 +1476,7 @@ function SelectedCard({
               allowedFloors={allowedFloors}
               factory={factory}
               bomNote={cfg.bomNote}
+              bomFloors={cfg.bomFloors ?? []}
               onSetStepFloor={onSetStepFloor}
               onSetStepProcess={onSetStepProcess}
               onMoveStep={onMoveStep}
@@ -1476,6 +1510,10 @@ function SelectedCard({
   );
 }
 
+// One half of an expanded article: a bordered white card.
+const HALF_PANEL = "min-w-0 rounded border border-[var(--aws-border)] bg-white p-3";
+const HALF_TITLE = "text-[11px] uppercase tracking-wide font-bold text-[var(--text-primary)]";
+
 // ── Steps section ──────────────────────────────────────────────────────
 //
 // HTML5 drag-and-drop reorder + accessible ↑/↓ buttons for keyboard and
@@ -1486,10 +1524,12 @@ function SelectedCard({
 // State lives in the parent; we only emit move + setFloor events back up.
 
 function StepsSection({
-  stepsLoaded, stepsLoading, steps, allowedFloors, factory, bomNote,
+  stepsLoaded, stepsLoading, steps, allowedFloors, factory, bomNote, bomFloors,
   onSetStepFloor, onSetStepProcess, onMoveStep, onMergeSteps,
   onAddStep, onRemoveStep, onRefreshSteps,
 }: {
+  /** bom_header.floors as stored; shown so the planner sees what the BOM says. */
+  bomFloors: string[];
   stepsLoaded: boolean;
   stepsLoading: boolean;
   steps: PlanStep[];
@@ -1544,9 +1584,9 @@ function StepsSection({
 
   if (stepsLoading) {
     return (
-      <div className="text-[12px] text-[var(--text-secondary)] flex items-center gap-2 py-2">
+      <div className={`${HALF_PANEL} lg:order-2 text-[12px] text-[var(--text-secondary)] flex items-center gap-2`}>
         <span className="inline-block w-3 h-3 border-2 border-[var(--aws-border-strong)] border-t-[var(--aws-orange)] rounded-full animate-spin" />
-        Loading process steps from BOM…
+        Loading processes from the BOM…
       </div>
     );
   }
@@ -1564,10 +1604,10 @@ function StepsSection({
     : null;
 
   return (
-    <div>
-      <div className="flex items-center justify-between gap-2 mb-1.5 px-0.5">
-        <span className="text-[10px] uppercase tracking-wide font-bold text-[var(--text-muted)]">
-          Process steps · {steps.length}
+    <div className={`${HALF_PANEL} lg:order-2`}>
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <span className={HALF_TITLE}>
+          Processes &amp; floors · {steps.length}
         </span>
         <div className="flex items-center gap-2">
           <span className="text-[10px] text-[var(--text-muted)] hidden md:inline">
@@ -1588,6 +1628,19 @@ function StepsSection({
           </button>
         </div>
       </div>
+
+      {/* Where the route and floors come from, and how far an edit reaches. */}
+      <p className="mb-2 text-[11px] text-[var(--text-secondary)]">
+        {bomFloors.length === 0
+          ? "No floor in the BOM — pick one for each process."
+          : !factory
+            ? `BOM floors: ${bomFloors.join(", ")} — pick a factory first.`
+            : bomDefaultFloor(bomFloors, allowedFloors)
+              ? `Floor from the BOM: ${bomDefaultFloor(bomFloors, allowedFloors)}.`
+              : bomFloorsOffered(bomFloors, allowedFloors).length > 1
+                ? `BOM floors: ${bomFloors.join(", ")} — pick one for each process.`
+                : `BOM floors: ${bomFloors.join(", ")} (not in this factory) — pick one for each process.`}
+      </p>
 
       {/* ── Merge toolbar — only when there are 2+ steps. Mirrors
           fulfillment.js:1393. Select-all + count hint + Merge button.
@@ -1687,7 +1740,7 @@ function StepsSection({
                 setDragOverIdx(null);
               }}
               className={[
-                "border rounded bg-white px-2 py-1.5 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2",
+                "border rounded bg-white px-2 py-1.5 flex flex-col sm:flex-row sm:items-center lg:flex-col lg:items-stretch 2xl:flex-row 2xl:items-center gap-1.5 sm:gap-2",
                 isDragOver
                   ? "border-[var(--aws-orange)] bg-[#fdf0f1]"
                   : "border-[var(--aws-border)]",
@@ -1769,13 +1822,13 @@ function StepsSection({
               </div>
               {/* Row 2 on phones / right half on sm+: floor select + up/down.
                   Floor flexes to fill the row on phones, fixed width on sm+. */}
-              <div className="flex items-center gap-2 sm:shrink-0">
+              <div className="flex items-center gap-2 sm:shrink-0 lg:pl-14 2xl:pl-0">
                 <select
                   value={s.floor ?? ""}
                   onChange={(e) => onSetStepFloor(i, e.target.value || null)}
                   disabled={!factory}
                   title={!factory ? "Pick a factory first" : "Assign a floor"}
-                  className="h-9 sm:h-7 flex-1 sm:flex-none sm:w-[180px] px-2 text-[12px] rounded-[2px] bg-white border border-[var(--aws-border-strong)] outline-none focus:border-[#9a393e] focus:shadow-[0_0_0_1px_#9a393e] disabled:bg-[var(--surface-disabled)] disabled:text-[var(--text-disabled)]"
+                  className="h-9 sm:h-7 flex-1 sm:flex-none sm:w-[180px] lg:flex-1 lg:w-auto 2xl:flex-none 2xl:w-[180px] px-2 text-[12px] rounded-[2px] bg-white border border-[var(--aws-border-strong)] outline-none focus:border-[#9a393e] focus:shadow-[0_0_0_1px_#9a393e] disabled:bg-[var(--surface-disabled)] disabled:text-[var(--text-disabled)]"
                 >
                   <option value="">{factory ? "— Any floor —" : "— Pick factory —"}</option>
                   {allowedFloors.map((fl) => (
@@ -1842,9 +1895,10 @@ function StepsSection({
           </svg>
           Add step
         </button>
-        {bomNote && steps.length > 0 ? (
-          <p className="text-[11px] text-[var(--text-muted)] italic">{bomNote}</p>
-        ) : null}
+        <p className="text-[11px] text-[var(--text-muted)] text-right">
+          {bomNote && steps.length > 0 ? <span className="italic">{bomNote} · </span> : null}
+          For this process order only · the BOM is not changed
+        </p>
       </div>
     </div>
   );
@@ -2027,7 +2081,7 @@ function BomMaterialsSection({
 
   if (loading) {
     return (
-      <div className="mt-3 text-[12px] text-[var(--text-secondary)] flex items-center gap-2 py-2">
+      <div className={`${HALF_PANEL} lg:order-1 text-[12px] text-[var(--text-secondary)] flex items-center gap-2`}>
         <span className="inline-block w-3 h-3 border-2 border-[var(--aws-border-strong)] border-t-[var(--aws-orange)] rounded-full animate-spin" />
         Loading BOM materials…
       </div>
@@ -2038,9 +2092,9 @@ function BomMaterialsSection({
   const showGrid = hasBom || adding;
 
   return (
-    <div className="mt-3">
-      <div className="flex items-center justify-between gap-2 mb-1.5 px-0.5">
-        <span className="text-[10px] uppercase tracking-wide font-bold text-[var(--text-muted)]">
+    <div className={`${HALF_PANEL} lg:order-1`}>
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <span className={HALF_TITLE}>
           BOM materials · {rows.filter((d) => d.material_sku_name.trim()).length}
           {bomId != null ? <span className="ml-1 font-mono normal-case tracking-normal text-[var(--text-muted)]">(BOM {bomId})</span> : null}
           {hasBom && dirty ? <span className="ml-1 normal-case tracking-normal text-[var(--aws-orange)]">· edited</span> : null}

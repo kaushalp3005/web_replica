@@ -261,9 +261,9 @@ export default function PlanListPage() {
 
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div className="flex items-baseline gap-3 min-w-0">
-            <h1 className="text-[20px] leading-[24px] font-semibold text-[var(--text-primary)]">Plan List</h1>
+            <h1 className="text-[20px] leading-[24px] font-semibold text-[var(--text-primary)]">Process Order List</h1>
             <p className="hidden lg:inline text-[12px] text-[var(--text-muted)] truncate">
-              Approved + draft plans · filter by entity, status, or type.
+              Approved + draft process orders · filter by entity, status, or type.
             </p>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -357,11 +357,11 @@ export default function PlanListPage() {
         </div>
 
         {loading && rows.length === 0 ? (
-          <Centered>Loading plans…</Centered>
+          <Centered>Loading process orders…</Centered>
         ) : error ? (
           <Centered tone="error">{error}</Centered>
         ) : rows.length === 0 ? (
-          <Centered>No plans match your filters.</Centered>
+          <Centered>No process orders match your filters.</Centered>
         ) : (
           <>
             <div
@@ -441,7 +441,7 @@ function PageHeader({ initial, router }: { initial: string; router: ReturnType<t
         <span>/</span>
         <button onClick={() => router.push("/modules/production")} className="hover:underline">Production</button>
         <span>/</span>
-        <span className="text-white">Plan List</span>
+        <span className="text-white">Process Order List</span>
       </nav>
       <div className="flex-1" />
       <button
@@ -524,7 +524,7 @@ function SearchInput({ value, onChange }: { value: string; onChange: (v: string)
         type="search"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Search plans…"
+        placeholder="Search process orders…"
         className="w-full h-7 pl-7 pr-2 text-[12px] rounded-[2px] bg-white border border-[var(--aws-border)] outline-none focus:border-[#9a393e] focus:shadow-[0_0_0_1px_#9a393e]"
       />
     </div>
@@ -645,7 +645,7 @@ function PlansList({
               <tr className="border-b border-[var(--aws-border)]">
                 <Th />
                 <Th />
-                <Th>Plan</Th>
+                <Th>Process Order</Th>
                 <Th>Type</Th>
                 <Th>Date range</Th>
                 <Th>Status</Th>
@@ -795,14 +795,14 @@ const PlanRowDesktop = memo(function PlanRowDesktop({
           type="checkbox"
           checked={selected}
           onChange={() => onToggleSelect(row)}
-          aria-label={`Select ${row.plan_name || `Plan #${row.plan_id}`} to merge`}
+          aria-label={`Select ${row.plan_name || `Process Order #${row.plan_id}`} to merge`}
           className="accent-[var(--aws-orange)] cursor-pointer align-middle"
         />
       </td>
       <td className="px-2 py-1.5 w-[24px] text-[var(--text-secondary)]">
         <button
           type="button"
-          aria-label={expanded ? "Collapse plan" : "Expand plan"}
+          aria-label={expanded ? "Collapse process order" : "Expand process order"}
           onClick={(e) => { e.stopPropagation(); handleToggle(); }}
           className="inline-flex items-center justify-center w-5 h-5 rounded-sm hover:bg-white"
         >
@@ -814,7 +814,7 @@ const PlanRowDesktop = memo(function PlanRowDesktop({
       <td className="px-2.5 py-1.5 min-w-[180px] max-w-[360px]">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="font-medium text-[var(--text-primary)]">
-            {row.plan_name || `Plan #${row.plan_id}`}
+            {row.plan_name || `Process Order #${row.plan_id}`}
           </span>
           {row.revision_number != null && row.revision_number > 1 ? (
             <span className="text-[9px] uppercase font-bold tracking-wide text-[var(--text-secondary)] bg-[var(--surface-subtle)] border border-[var(--aws-border)] rounded-sm px-1 py-0">
@@ -919,7 +919,7 @@ const PlanMobileCard = memo(function PlanMobileCard({
               checked={selected}
               onChange={() => onToggleSelect(row)}
               onClick={(e) => e.stopPropagation()}
-              aria-label={`Select ${row.plan_name || `Plan #${row.plan_id}`} to merge`}
+              aria-label={`Select ${row.plan_name || `Process Order #${row.plan_id}`} to merge`}
               className="shrink-0 accent-[var(--aws-orange)] cursor-pointer"
             />
             <button
@@ -933,7 +933,7 @@ const PlanMobileCard = memo(function PlanMobileCard({
               </svg>
             </button>
             <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
-              {row.plan_name || `Plan #${row.plan_id}`}
+              {row.plan_name || `Process Order #${row.plan_id}`}
             </span>
             {row.revision_number != null && row.revision_number > 1 ? (
               <span className="text-[9px] uppercase font-bold tracking-wide text-[var(--text-secondary)] bg-[var(--surface-subtle)] border border-[var(--aws-border)] rounded-sm px-1 py-0">
@@ -1025,7 +1025,7 @@ function PlanInlinePreview({
     return (
       <p className="text-[11px] text-[var(--text-secondary)] flex items-center gap-2">
         <span className="inline-block w-3 h-3 border-2 border-[var(--aws-border-strong)] border-t-[var(--aws-orange)] rounded-full animate-spin" />
-        Loading plan…
+        Loading process order…
       </p>
     );
   }
@@ -1038,9 +1038,9 @@ function PlanInlinePreview({
     <div className="space-y-3">
       {/* Compact KV grid for plan-level audit data */}
       <dl className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-x-4 gap-y-1.5 text-[12px]">
-        <PreviewKV label="Plan ID"     value={`#${detail.plan_id}`} mono />
+        <PreviewKV label="Process Order ID"     value={`#${detail.plan_id}`} mono />
         <PreviewKV label="Entity"      value={detail.entity?.toUpperCase()} />
-        <PreviewKV label="Plan date"   value={detail.plan_date ? fmtPlanDate(detail.plan_date) : undefined} />
+        <PreviewKV label="Process order date"   value={detail.plan_date ? fmtPlanDate(detail.plan_date) : undefined} />
         <PreviewKV label="Created by"  value={detail.created_by} />
         <PreviewKV label="Created at"  value={detail.created_at ? fmtPlanDate(detail.created_at) : undefined} />
         {detail.approved_at ? (
@@ -1070,7 +1070,7 @@ function PlanInlinePreview({
           </button>
         </div>
         {lines.length === 0 ? (
-          <p className="text-[11px] text-[var(--text-muted)] italic">No lines on this plan.</p>
+          <p className="text-[11px] text-[var(--text-muted)] italic">No lines on this process order.</p>
         ) : (
           <PreviewLinesList lines={lines.slice(0, 6)} />
         )}
@@ -1280,7 +1280,7 @@ function Pagination({
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 px-1 py-2 text-[11px]">
       <span className="text-[var(--text-secondary)]">
-        Showing {start}–{end} of {total} plans
+        Showing {start}–{end} of {total} process orders
       </span>
       <div className="flex items-center gap-1">
         <PageBtn disabled={page <= 1 || loading} onClick={() => onPage(page - 1)} aria="Previous">‹</PageBtn>

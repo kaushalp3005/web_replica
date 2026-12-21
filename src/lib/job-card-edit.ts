@@ -132,5 +132,5 @@ export function removeBlocked(
  *  refuses any change then. null otherwise. */
 export function chainFinishedNote(cards: readonly { status?: string | null }[]): string | null {
   if (!cards.length || !cards.every((c) => cardFinished(c.status))) return null;
-  return "Every stage of this chain has finished, so nothing on it can change. Plan any more as a new job card.";
+  return "Every stage of this chain has finished, so nothing on it can change. Put any more on a new process order as a new job card.";
 }

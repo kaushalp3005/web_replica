@@ -124,7 +124,7 @@ check("in place: an unknown started status is stopped",
 
 // Every card finished: nothing can change.
 check("all finished", chainFinishedNote([{ status: "completed" }, { status: "closed" }]),
-  "Every stage of this chain has finished, so nothing on it can change. Plan any more as a new job card.");
+  "Every stage of this chain has finished, so nothing on it can change. Put any more on a new process order as a new job card.");
 check("one still running", chainFinishedNote([{ status: "completed" }, { status: "in_progress" }]), null);
 check("nothing saved", chainFinishedNote([]), null);
 

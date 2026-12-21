@@ -120,14 +120,21 @@ function PrinterIcon({ size = 12 }: { size?: number }) {
   );
 }
 
+/** One product a box can be for, on a merged job card whose process keeps each
+ *  product's SFG separate (GET …/wip-boxes `outputs`). */
+export type BoxOutput = { job_card_id: number; plan_line_id: number | null; fg_sku_name: string | null; sfg_code: string | null };
+
 type BatchGroup = { key: string; batchId: number | null; label: string; boxes: ProducedBox[] };
 type BoxEdit = { gross: string; net: string; batchId: string; count: string };
 type AddRow = { box_number: number; gross: string; net: string; count: string };
 
 export function SfgProducedBoxes({
-  jcId, boxes, batches, labelContext, changedKeys, onReload, focusBatchId, onFocusConsumed,
+  jcId, boxes, batches, labelContext, changedKeys, onReload, focusBatchId, onFocusConsumed, outputs = [],
 }: {
   jcId: number;
+  /** Non-empty on a merged card with a separate SFG per product: each new box
+   *  must then say which product it is for. */
+  outputs?: BoxOutput[];
   boxes: ProducedBox[];
   batches: BatchOpt[];
   /** The job card's customer, article, entity and SOs, for the box labels. */
@@ -173,6 +180,7 @@ export function SfgProducedBoxes({
         <BatchGroupCard
           key={g.key}
           jcId={jcId}
+          outputs={outputs}
           group={g}
           batches={batches}
           labelContext={labelContext}
@@ -187,9 +195,10 @@ export function SfgProducedBoxes({
 }
 
 function BatchGroupCard({
-  jcId, group, batches, labelContext, changedKeys, onReload, focused, onFocusConsumed,
+  jcId, group, batches, labelContext, changedKeys, onReload, focused, onFocusConsumed, outputs,
 }: {
   jcId: number;
+  outputs: BoxOutput[];
   group: BatchGroup;
   batches: BatchOpt[];
   labelContext: BoxLabelContext;
@@ -213,6 +222,9 @@ function BatchGroupCard({
   const [addOpen, setAddOpen] = useState(false);
   const [addCount, setAddCount] = useState("");
   const [addTare, setAddTare] = useState("");
+  // Which product the new boxes are for (a separate-SFG merged card only).
+  const [addFor, setAddFor] = useState("");
+  const needsFor = outputs.length > 0;
   const [addRows, setAddRows] = useState<AddRow[] | null>(null);
 
   // Print-range popover.
@@ -410,12 +422,17 @@ function BatchGroupCard({
       }))
       .filter((r) => Number.isFinite(r.net_weight) && r.net_weight > 0);
     if (rows.length === 0) { setMsg({ kind: "err", text: "Enter at least one box with net weight > 0." }); return; }
+    if (needsFor && !addFor) { setMsg({ kind: "err", text: "Choose which article these boxes are for." }); return; }
     if (addOverCap) { setMsg({ kind: "err", text: `Adding these boxes pushes this batch to ${(sumNet + addNet).toFixed(3)} kg, over the ${capKg} kg it was opened with.` }); return; }
     setBusy("add");
     setMsg(null);
     try {
       const res = await apiFetch(`/api/v1/production/job-cards-v2/${jcId}/wip-boxes`, {
-        method: "POST", body: JSON.stringify({ boxes: rows, expected_net_kg: null }),
+        method: "POST",
+        body: JSON.stringify({
+          boxes: rows, expected_net_kg: null,
+          ...(needsFor ? { for_job_card_id: Number(addFor) } : {}),
+        }),
       });
       if (!res.ok) { setMsg({ kind: "err", text: await readApiErrorMessage(res, "Could not add boxes") }); return; }
       const data = (await res.json()) as { box_ids?: string[] };
@@ -645,6 +662,24 @@ function BatchGroupCard({
       {addOpen || (open && total === 0) ? (
         <div className="mt-2 border-t border-[var(--aws-border)] pt-2">
           <div className="flex flex-wrap items-end gap-2 mb-2">
+            {needsFor ? (
+              <label className="text-[11px] font-semibold text-[var(--text-primary)]">
+                Boxes are for (article)
+                <select
+                  value={addFor}
+                  onChange={(e) => setAddFor(e.target.value)}
+                  title="This job card makes a separate SFG for each article; a box holds one of them"
+                  className="block w-64 max-w-full h-7 px-1.5 mt-0.5 text-[12px] rounded-[2px] border border-[var(--aws-border-strong)] bg-white outline-none focus:border-[#9a393e]"
+                >
+                  <option value="">— Choose article —</option>
+                  {outputs.map((o) => (
+                    <option key={o.job_card_id} value={o.job_card_id}>
+                      {o.fg_sku_name || `Job card ${o.job_card_id}`}{o.sfg_code && o.sfg_code !== o.fg_sku_name ? ` · ${o.sfg_code}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <label className="text-[11px] font-semibold text-[var(--text-primary)]">
               Empty Carton / Tare (kg)
               <NumInput step="0.001" inputMode="decimal" placeholder="0.000" value={addTare}
@@ -658,7 +693,7 @@ function BatchGroupCard({
                 className="block w-24 h-7 px-1.5 mt-0.5 text-[12px] font-mono rounded-[2px] border border-[var(--aws-border-strong)] outline-none focus:border-[#9a393e]" />
             </label>
             <button type="button" className={smallBtn} disabled={!(parseInt(addCount, 10) >= 1) || !canManageBoxes} onClick={genAdd}>Generate</button>
-            <button type="button" className={smallBtn} disabled={busy !== null || !addRows?.length || addOverCap || !canManageBoxes} onClick={() => void doAdd()}>
+            <button type="button" className={smallBtn} disabled={busy !== null || !addRows?.length || addOverCap || !canManageBoxes || (needsFor && !addFor)} onClick={() => void doAdd()}>
               {busy === "add" ? "Saving…" : "Save New Boxes"}
             </button>
           </div>

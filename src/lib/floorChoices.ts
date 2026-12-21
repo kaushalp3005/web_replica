@@ -61,6 +61,46 @@ export function canonicalFloor(warehouse: string | null | undefined, floor: stri
   return productionFloors(warehouse).find((f) => sameFloor(f, name)) ?? name;
 }
 
+// A BOM header lists its floors as free text ("2nd Floor, 2nd Floor Mezanine"),
+// typed by hand and older than the declared floor names. This folds the usual
+// spellings together so "2nd Floor" finds "Second Floor" and "1st Floor
+// Mezanine" finds "First Floor Mezz". Nothing is guessed: a name that does not
+// fold to a declared floor ("Lower", "Production") matches nothing.
+function floorKey(floor: string | null | undefined): string {
+  return String(floor ?? "")
+    .toLowerCase()
+    .replace(/\b1st\b/g, "first").replace(/\b2nd\b/g, "second").replace(/\b3rd\b/g, "third")
+    .replace(/\bmez+a?nine\b|\bmezz?\b|\bmazz?[eo]\b/g, "mezz")
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+/** The floors a BOM lists that this picker offers, in the picker's spelling and
+ *  the BOM's order, each once. */
+export function bomFloorsOffered(
+  bomFloors: readonly (string | null | undefined)[] | null | undefined,
+  offered: readonly string[],
+): string[] {
+  const out: string[] = [];
+  for (const b of bomFloors ?? []) {
+    const k = floorKey(b);
+    if (!k) continue;
+    const hit = offered.find((f) => floorKey(f) === k);
+    if (hit && !out.includes(hit)) out.push(hit);
+  }
+  return out;
+}
+
+/** The floor to pre-fill a process step with from its BOM: the BOM's floor when
+ *  it names exactly one that the picker offers, else null. A BOM that lists two
+ *  or more does not say which process runs where, so the planner picks. */
+export function bomDefaultFloor(
+  bomFloors: readonly (string | null | undefined)[] | null | undefined,
+  offered: readonly string[],
+): string | null {
+  const hits = bomFloorsOffered(bomFloors, offered);
+  return hits.length === 1 ? hits[0] : null;
+}
+
 /** A pre-filled floor as a picker can show it: a saved floor's stored spelling,
  *  else the declared one, else blank when the factory's list doesn't hold it (the
  *  operator picks one rather than sending a name the server refuses). */
@@ -319,7 +359,7 @@ export function floorScopeNote(
     return `No floor restriction on your profile, so all ${n} of ${factory} are listed.`;
   }
   if (rule.anyFloorInFactory) {
-    return `You can approve plans, so you can plan any of the ${n} of ${factory}.`;
+    return `You can approve process orders, so you can use any of the ${n} of ${factory}.`;
   }
   const mine = allowedFloorsFor(scope, warehouse);
   return mine.length

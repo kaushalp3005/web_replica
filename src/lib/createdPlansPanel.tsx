@@ -12,6 +12,7 @@ import { Fragment, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { friendlyApiError } from "@/lib/apiErrors";
+import { BeforeJobCards } from "@/lib/beforeJobCards";
 import { pickPlanRow, planRowFromDetail, planTotals } from "@/lib/createdPlans";
 import { GRID_HEAD_ROW, GRID_ROW, GRID_TABLE, GRID_TD, GRID_TH, GRID_WRAP } from "@/lib/gridTable";
 import { DispatchModal, MergeActionBar, MergeProcessModal, RowActions } from "@/lib/planActions";
@@ -93,6 +94,8 @@ function PlansCreated({ planIds, onDismiss }: {
   const [jcIntent, setJcIntent] = useState<"create" | "edit">("create");
   const [dispatchPlan, setDispatchPlan] = useState<PlanRow | null>(null);
   const [mergeOpen, setMergeOpen] = useState(false);
+  // A merged job card suggestion being reviewed: the process orders it spans.
+  const [suggestIds, setSuggestIds] = useState<number[] | null>(null);
   const idsKey = planIds.join(",");
 
   // Read each new plan back; one that fails to load still gets a row saying so.
@@ -133,17 +136,17 @@ function PlansCreated({ planIds, onDismiss }: {
   }
 
   return (
-    <section className="mb-3" aria-label="Plans created">
+    <section className="mb-3" aria-label="Process orders created">
       <div className="flex items-center justify-between gap-2 mb-1.5">
         <div className="flex items-center gap-2 min-w-0">
           <span className="inline-flex items-center justify-center w-5 h-5 rounded-sm bg-[#1d8102] text-white text-[10px] font-bold shrink-0">
             {planIds.length}
           </span>
           <span className="text-[11px] uppercase tracking-wide font-bold text-[var(--text-secondary)]">
-            Plan{planIds.length === 1 ? "" : "s"} created
+            Process Order{planIds.length === 1 ? "" : "s"} created
           </span>
           <span className="text-[11px] text-[var(--text-muted)] hidden md:inline truncate">
-            · create job cards, merge processes or dispatch here, or open a plan to approve it
+            · create job cards, merge processes or dispatch here, or open a process order to approve it
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -151,7 +154,7 @@ function PlansCreated({ planIds, onDismiss }: {
             href={PLAN_PAGE}
             className="h-7 px-2.5 inline-flex items-center text-[11px] rounded-full border border-[var(--aws-border)] text-[var(--aws-link)] bg-white hover:border-[var(--aws-navy)]"
           >
-            Plan List
+            Process Order List
           </Link>
           <button
             type="button"
@@ -180,6 +183,10 @@ function PlansCreated({ planIds, onDismiss }: {
         </div>
       ) : null}
 
+      {/* What can run as one job card, and whether the RM and PM are in stock:
+          shown before the rows whose buttons create the job cards. */}
+      <BeforeJobCards planIds={planIds} reloadKey={reloadKey} onReviewMerge={setSuggestIds} />
+
       <div className={GRID_WRAP}>
         <div className="overflow-x-auto">
           <table className={`${GRID_TABLE} min-w-[1200px]`}>
@@ -187,7 +194,7 @@ function PlansCreated({ planIds, onDismiss }: {
               <tr className={GRID_HEAD_ROW}>
                 <th className={GRID_TH} aria-label="Select to merge" />
                 <th className={GRID_TH} aria-label="Expand" />
-                <th className={GRID_TH}>Plan</th>
+                <th className={GRID_TH}>Process Order</th>
                 <th className={GRID_TH}>Factory</th>
                 <th className={GRID_TH}>Type</th>
                 <th className={GRID_TH}>Date range</th>
@@ -203,7 +210,7 @@ function PlansCreated({ planIds, onDismiss }: {
               {loaded == null ? (
                 <tr>
                   <td colSpan={COLUMNS} className={`${GRID_TD} py-6 text-[var(--text-secondary)]`}>
-                    Loading the new plan{planIds.length === 1 ? "" : "s"}…
+                    Loading the new process order{planIds.length === 1 ? "" : "s"}…
                   </td>
                 </tr>
               ) : loaded.map(({ id, row, detail, error }) => {
@@ -212,7 +219,7 @@ function PlansCreated({ planIds, onDismiss }: {
                     <tr key={id}>
                       <td className={GRID_TD} />
                       <td className={GRID_TD} />
-                      <td className={`${GRID_TD} font-medium`}>Plan #{id}</td>
+                      <td className={`${GRID_TD} font-medium`}>Process Order #{id}</td>
                       <td colSpan={COLUMNS - 4} className={`${GRID_TD} text-[var(--aws-error)] text-[12px]`}>
                         Created, but couldn&apos;t load its details: {error}
                       </td>
@@ -245,7 +252,7 @@ function PlansCreated({ planIds, onDismiss }: {
                           type="checkbox"
                           checked={selected.has(id)}
                           onChange={() => toggleSelect(id)}
-                          aria-label={`Select ${row.plan_name || `Plan #${row.plan_id}`} to merge`}
+                          aria-label={`Select ${row.plan_name || `Process Order #${row.plan_id}`} to merge`}
                           className="accent-[var(--aws-orange)] cursor-pointer align-middle"
                         />
                       </td>
@@ -254,7 +261,7 @@ function PlansCreated({ planIds, onDismiss }: {
                           type="button"
                           onClick={(e) => { e.stopPropagation(); toggle(id); }}
                           aria-expanded={isOpen}
-                          aria-label={isOpen ? `Hide the articles of plan ${id}` : `Show the articles of plan ${id}`}
+                          aria-label={isOpen ? `Hide the articles of process order ${id}` : `Show the articles of process order ${id}`}
                           className="inline-flex items-center justify-center w-5 h-5 text-[var(--text-secondary)] rounded-sm hover:bg-white"
                         >
                           <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth={2}
@@ -264,7 +271,7 @@ function PlansCreated({ planIds, onDismiss }: {
                         </button>
                       </td>
                       <td className={`${GRID_TD} font-medium text-[var(--text-primary)]`}>
-                        {row.plan_name || `Plan #${id}`}
+                        {row.plan_name || `Process Order #${id}`}
                       </td>
                       <td className={`${GRID_TD} whitespace-nowrap text-[var(--text-secondary)]`}>{row.warehouse || "—"}</td>
                       <td className={GRID_TD}><TypeBadge type={row.plan_type} /></td>
@@ -297,7 +304,7 @@ function PlansCreated({ planIds, onDismiss }: {
                       <tr>
                         <td colSpan={COLUMNS} className={`${GRID_TD} bg-[#fafafa] p-3`}>
                           {lines.length === 0 ? (
-                            <p className="text-[12px] text-[var(--text-muted)] italic">No articles on this plan.</p>
+                            <p className="text-[12px] text-[var(--text-muted)] italic">No articles on this process order.</p>
                           ) : (
                             <div className={GRID_WRAP}>
                               <div className="overflow-x-auto">
@@ -384,6 +391,19 @@ function PlansCreated({ planIds, onDismiss }: {
             setToast(msg);
             setMergeOpen(false);
             clearSelection();
+            reload();
+          }}
+        />
+      ) : null}
+
+      {suggestIds ? (
+        <MergeProcessModal
+          by="process"
+          planIds={suggestIds}
+          onClose={() => setSuggestIds(null)}
+          onDone={(msg) => {
+            setToast(msg);
+            setSuggestIds(null);
             reload();
           }}
         />

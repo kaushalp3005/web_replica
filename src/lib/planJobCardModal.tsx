@@ -472,7 +472,7 @@ export function CreateJobCardModal({
               {mode === "edit" ? "Edit Job Card" : "Create Job Card"}
             </h2>
             <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 truncate">
-              {plan.plan_name || `Plan #${plan.plan_id}`} · {step === 1 ? "pick an article" : "quantity & steps"}
+              {plan.plan_name || `Process Order #${plan.plan_id}`} · {step === 1 ? "pick an article" : "quantity & steps"}
             </p>
           </div>
           <button
@@ -490,7 +490,7 @@ export function CreateJobCardModal({
         {step === 1 ? (
           <div className="overflow-y-auto p-2">
             {articleOptions.length === 0 ? (
-              <p className="text-[12px] text-[var(--text-muted)] italic p-3">This plan has no articles.</p>
+              <p className="text-[12px] text-[var(--text-muted)] italic p-3">This process order has no articles.</p>
             ) : (
               <ul className="space-y-1">
                 {articleOptions.map((opt) => {

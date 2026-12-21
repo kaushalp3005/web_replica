@@ -109,7 +109,7 @@ export async function listPlans(
     // envelope) so the UI shows "column p.plan_name does not exist"
     // instead of a generic "Plans HTTP 500". readApiErrorMessage handles
     // non-JSON bodies and the fallback in one place.
-    throw new Error(await readApiErrorMessage(res, `Plans HTTP ${res.status}`));
+    throw new Error(await readApiErrorMessage(res, `Process Orders HTTP ${res.status}`));
   }
   return (await res.json()) as PlanListResponse;
 }
@@ -174,9 +174,9 @@ export async function getPlan(
   signal?: AbortSignal,
 ): Promise<PlanDetail> {
   const res = await apiFetch(`/api/v1/production/plans-v2/${planId}`, { signal });
-  if (res.status === 404) throw new Error("Plan not found.");
+  if (res.status === 404) throw new Error("Process order not found.");
   if (!res.ok) {
-    throw new Error(await readApiErrorMessage(res, `Plan HTTP ${res.status}`));
+    throw new Error(await readApiErrorMessage(res, `Process Order HTTP ${res.status}`));
   }
   return (await res.json()) as PlanDetail;
 }
@@ -288,7 +288,9 @@ export interface ProcessMergeMember {
 }
 
 export interface ProcessMergeGroup {
-  key: { factory: string; entity: string; floor: string; rm_articles: string[] };
+  // `process` is set when the group was made by="process" (same first process);
+  // rm_articles then holds only what the members happen to share, often nothing.
+  key: { factory: string; entity: string; floor: string; rm_articles: string[]; process?: string | null };
   members: ProcessMergeMember[];
   total_qty_kg: number;
   total_qty_units: number;
@@ -303,17 +305,91 @@ export interface ProcessMergeValidation {
   ineligible: (ProcessMergeMember & { reason: string })[];
 }
 
+/** "rm": products sharing a raw material (the Merge process button).
+ *  "process": products that start with the same process (the suggestion shown
+ *  after Create Process Order). Both also need the same factory and floor. */
+export type ProcessMergeBy = "rm" | "process";
+
 export async function validateProcessMerge(
   planIds: number[],
+  opts?: { by?: ProcessMergeBy; signal?: AbortSignal },
 ): Promise<ProcessMergeValidation> {
   const res = await apiFetch(
     `/api/v1/production/plans-v2/merge-process/validate`,
-    { method: "POST", body: JSON.stringify({ plan_ids: planIds }) },
+    { method: "POST", body: JSON.stringify({ plan_ids: planIds, by: opts?.by ?? "rm" }), signal: opts?.signal },
   );
   if (!res.ok) {
     throw new Error(await readApiErrorMessage(res, `Validate merge HTTP ${res.status}`));
   }
   return (await res.json()) as ProcessMergeValidation;
+}
+
+// ── Material check (after Create Process Order, before job cards) ──────────
+// RM + PM the process orders need — what their job cards will indent — against
+// Stock Take's Fresh Stock. Backed by POST /plans-v2/material-check. Read-only.
+export interface MaterialStockItem {
+  name: string | null;
+  type: string | null;
+  kg: number;
+  qty: number;
+  /** How closely the Stock Take name matched the BOM material, 0 to 1. */
+  score: number;
+}
+
+export interface MaterialCheckRow {
+  material: string;
+  item_type: "rm" | "pm";
+  /** "kg" for a weight; "pcs" for anything else (compared with the counted quantity). */
+  unit: "kg" | "pcs";
+  needed: number;
+  needed_before_loss: number;
+  in_stock: number;
+  stock_kg: number;
+  stock_qty: number;
+  /** Already issued by Stores on a request raised for one of these lines: on the
+   *  floor for this order, so it counts as covered. */
+  issued_to_order: number;
+  short_by: number;
+  status: "ok" | "short" | "no_stock";
+  stock_items: MaterialStockItem[];
+  used_by: { plan_id: number; plan_line_id: number; fg_sku_name: string | null; needed: number; issued: number }[];
+  /** Requests raised for these lines for this material, newest first. */
+  requests: {
+    requisition_id: number; plan_line_id: number; job_card_id: number | null;
+    status: "raised" | "issued" | "received" | "cancelled";
+    requested_qty: number | null; issued_qty: number | null; unit: "kg" | "pcs";
+    raised_by: string | null; raised_at: string | null;
+  }[];
+}
+
+export interface MaterialCheck {
+  materials: MaterialCheckRow[];
+  lines: {
+    plan_id: number; plan_line_id: number; fg_sku_name: string | null; bom_id: number | null;
+    planned_qty_kg: number | null; planned_qty_units: number | null;
+    problem: string | null; material_count: number;
+  }[];
+  notes: string[];
+  stock_available: boolean;
+  /** Material types whose shortage stops a job card being created ("rm", "pm"). */
+  gate_types: string[];
+  /** True when a job card cannot be created for these lines as things stand. */
+  blocked: boolean;
+  summary: { materials: number; short: number; no_stock: number; blocking: number };
+}
+
+export async function fetchMaterialCheck(
+  planIds: number[],
+  signal?: AbortSignal,
+): Promise<MaterialCheck> {
+  const res = await apiFetch(
+    `/api/v1/production/plans-v2/material-check`,
+    { method: "POST", body: JSON.stringify({ plan_ids: planIds }), signal },
+  );
+  if (!res.ok) {
+    throw new Error(await readApiErrorMessage(res, `Material check HTTP ${res.status}`));
+  }
+  return (await res.json()) as MaterialCheck;
 }
 
 // Build the merged process run: one shared process card (summed qty) feeding

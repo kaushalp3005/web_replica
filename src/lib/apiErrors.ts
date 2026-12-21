@@ -197,27 +197,27 @@ export function friendlyApiError(raw: unknown): string {
       return `Unbalanced-close override is invalid: ${code.replace(/_/g, " ")}.`;
     // ── Plans ──────────────────────────────────────────────────────
     case "not_found_or_already_cancelled":
-      return "Plan not found, or it has already been cancelled.";
+      return "Process order not found, or it has already been cancelled.";
     case "not_found_or_invalid_status":
-      return "Plan not found, or it isn't in approved status (only approved plans can be deleted).";
+      return "Process order not found, or it isn't in approved status (only approved process orders can be deleted).";
     case "no_lines":
-      return compose("create plan", "no lines were supplied. Select at least one fulfillment card before creating the plan.");
+      return compose("create process order", "no lines were supplied. Select at least one fulfillment card before creating the process order.");
     case "no_bom":
       return compose(
-        "create plan",
+        "create process order",
         fromBackend || "one or more selected SKUs have no BOM. Set up the BOM, or remove the SKU from the selection.",
       );
     case "over_allocation":
       return compose(
-        "create plan",
+        "create process order",
         fromBackend || "the requested qty exceeds the SO fulfillment's pending balance. Reduce the planned qty or pick a different fulfillment.",
       );
     case "plan_not_found":
-      return "Plan not found.";
+      return "Process order not found.";
     case "no_change":
       return fromBackend || "Nothing to update — no fields changed.";
     case "job_cards_already_exist":
-      return compose("approve plan", "job cards have already been generated for this plan.");
+      return compose("approve process order", "job cards have already been generated for this process order.");
     // ── Floors (backend services/chain_floors, stock-take place_scope) ──
     case "floor_not_allowed": {
       // The server's sentence names the floors and lists the user's own.

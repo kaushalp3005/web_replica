@@ -68,7 +68,7 @@ const WINDOW_LABELS: Record<WindowKey, string> = {
 
 type DateBasis = "plan_date" | "created_at" | "start_time" | "end_time";
 const BASIS_LABELS: Record<DateBasis, string> = {
-  plan_date: "Plan date", created_at: "Created date",
+  plan_date: "Process order date", created_at: "Created date",
   start_time: "Start time", end_time: "End time",
 };
 
@@ -392,7 +392,7 @@ export default function JobCardDashboardPage() {
 
   const handleExport = useCallback(() => {
     const head = [
-      "Job Card", "Plan Date", "Entity", "Factory", "Floor", "Process", "Stage",
+      "Job Card", "Process Order Date", "Entity", "Factory", "Floor", "Process", "Stage",
       "Article", "Category", "Customer", "SO", "Status", "Planned kg",
       "Input kg", "Output kg", "Consumed kg", "Off-grade kg", "Loss %", "Balanced", "Not in kg",
     ];
@@ -1113,7 +1113,7 @@ function RecordsTable({ rows, accOk, page, pageCount, total, onPage, onOpen }: {
           <thead>
             <tr className="text-left text-[var(--text-secondary)] border-b border-[var(--aws-border)] bg-[var(--background)]">
               <th className="px-3 py-2 font-medium w-32">Job card</th>
-              <th className="px-2 py-2 font-medium w-24">Plan date</th>
+              <th className="px-2 py-2 font-medium w-24">Process order date</th>
               <th className="px-2 py-2 font-medium">Article</th>
               <th className="px-2 py-2 font-medium w-28">Process</th>
               <th className="px-2 py-2 font-medium w-28">Customer</th>

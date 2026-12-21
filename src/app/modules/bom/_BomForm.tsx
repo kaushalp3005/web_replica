@@ -223,21 +223,21 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
         onSubmit={submit}
         onKeyDown={blockEnterSubmit}
         noValidate
-        className="mx-auto w-full min-w-0 max-w-[1160px] bg-white rounded-lg shadow-xl border border-[var(--aws-border)]"
+        className="mx-auto w-full min-w-0 max-w-290 bg-white rounded-lg shadow-xl border border-(--aws-border)"
         style={{ maxWidth: "min(1160px, calc(100vw - 24px))" }}
       >
-        <header className="flex items-start justify-between gap-3 px-5 py-3 border-b border-[var(--aws-border)]">
+        <header className="flex items-start justify-between gap-3 px-5 py-3 border-b border-(--aws-border)">
           <div className="min-w-0">
-            <h2 id="bom-form-title" className="text-[15px] font-semibold text-[var(--text-primary)]">
+            <h2 id="bom-form-title" className="text-[15px] font-semibold text-(--text-primary)">
               {title}
             </h2>
-            <p className="text-[11px] text-[var(--text-secondary)] truncate">{subtitle}</p>
+            <p className="text-[11px] text-(--text-secondary) truncate">{subtitle}</p>
           </div>
           <button
             type="button"
             onClick={props.onClose}
             aria-label="Close"
-            className="h-7 w-7 inline-flex items-center justify-center rounded hover:bg-[var(--surface-subtle)] text-[var(--text-secondary)]"
+            className="h-7 w-7 inline-flex items-center justify-center rounded hover:bg-(--surface-subtle) text-(--text-secondary)"
           >
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
               <line x1="18" y1="6" x2="6" y2="18" />
@@ -265,7 +265,7 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
 
         <div className="px-5 py-4 flex flex-col gap-5">
           {error ? (
-            <p role="alert" className="text-[12px] text-[var(--aws-error)] border border-[var(--aws-error)] bg-[#fff5f5] rounded-md px-3 py-2">
+            <p role="alert" className="text-[12px] text-(--aws-error) border border-(--aws-error) bg-[#fff5f5] rounded-md px-3 py-2">
               {error}
             </p>
           ) : null}
@@ -296,7 +296,7 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
               </Field>
               {isEdit ? (
                 <Field label="Status">
-                  <label className="h-7 flex items-center gap-2 text-[12px] text-[var(--text-primary)]">
+                  <label className="h-7 flex items-center gap-2 text-[12px] text-(--text-primary)">
                     <input type="checkbox" checked={header.is_active} onChange={(e) => setH("is_active", e.target.checked)} />
                     Active
                   </label>
@@ -348,7 +348,7 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
               <Field label="Inventory group">
                 <input className={INPUT} value={header.inventory_group} onChange={(e) => setH("inventory_group", e.target.value)} />
               </Field>
-              <Field label="Balance tolerance" hint="Fraction: 0.001 = 0.1 %. Blank keeps the default.">
+              <Field label="Balance tolerance" hint="Fraction: 0.001 = 0.1 %. Up to 8 decimals. Blank keeps the default.">
                 <input className={INPUT} inputMode="decimal" value={header.allowed_balance_tolerance_pct} onChange={(e) => setH("allowed_balance_tolerance_pct", e.target.value)} placeholder="0.001" />
               </Field>
               <Field label="Effective from" hint={isEdit ? undefined : "Blank = today"}>
@@ -372,7 +372,7 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
             }
           >
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1500px] text-[11px] border-collapse border border-[var(--aws-border)] bg-white">
+              <table className="w-full min-w-375 text-[11px] border-collapse border border-(--aws-border) bg-white">
                 <thead>
                   <tr>
                     <th scope="col" className={`${TH} text-right`}>#</th>
@@ -396,18 +396,18 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
                 <tbody>
                   {lines.length === 0 ? (
                     <tr>
-                      <td colSpan={14} className={`${TD} py-2 italic text-[var(--aws-error)]`}>
+                      <td colSpan={14} className={`${TD} py-2 italic text-(--aws-error)`}>
                         A BOM needs at least one line.
                       </td>
                     </tr>
                   ) : (
                     lines.map((l, i) => (
                       <tr key={l.key}>
-                        <td className={`${TD} text-right font-mono text-[var(--text-muted)] whitespace-nowrap w-[44px]`} title={l.bom_line_id != null ? `bom_line_id ${l.bom_line_id}` : "new line"}>
+                        <td className={`${TD} text-right font-mono text-(--text-muted) whitespace-nowrap w-11`} title={l.bom_line_id != null ? `bom_line_id ${l.bom_line_id}` : "new line"}>
                           {i + 1}
-                          {l.bom_line_id == null && isEdit ? <span className="ml-0.5 text-[var(--aws-orange)]" aria-label="new line">*</span> : null}
+                          {l.bom_line_id == null && isEdit ? <span className="ml-0.5 text-(--aws-orange)" aria-label="new line">*</span> : null}
                         </td>
-                        <td className={`${TD} min-w-[300px]`}>
+                        <td className={`${TD} min-w-75`}>
                           <div className="flex items-center gap-1">
                             <div className="min-w-0 flex-1">
                               <SearchSelect<BomMaterialOption>
@@ -420,7 +420,7 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
                                 renderOption={(o) => (
                                   <>
                                     <span className="truncate">{o.particulars}</span>
-                                    <span className="ml-auto shrink-0 font-mono text-[10px] uppercase text-[var(--text-muted)]">
+                                    <span className="ml-auto shrink-0 font-mono text-[10px] uppercase text-(--text-muted)">
                                       {s(o.item_type) || "—"}
                                       {o.item_group ? ` · ${o.item_group}` : ""}
                                     </span>
@@ -439,7 +439,7 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
                               onClick={() => setBrowseFor(l.key)}
                               title="Browse the article master: material type → item category → sub category → article"
                               aria-label={`Browse articles for line ${i + 1}`}
-                              className={`${ICON_BTN} shrink-0 border border-[var(--aws-border)] bg-white`}
+                              className={`${ICON_BTN} shrink-0 border border-(--aws-border) bg-white`}
                             >
                               <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
                                 <line x1="4" y1="6" x2="20" y2="6" />
@@ -449,38 +449,38 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
                             </button>
                           </div>
                         </td>
-                        <td className={`${TD} w-[70px]`}>
+                        <td className={`${TD} w-17.5`}>
                           <select className={CELL} value={l.item_type} onChange={(e) => patchLine(l.key, { item_type: e.target.value as BomItemType })} aria-label={`Line ${i + 1} type`}>
                             {ITEM_TYPES.map((t) => (
                               <option key={t} value={t}>{t.toUpperCase()}</option>
                             ))}
                           </select>
                         </td>
-                        <td className={`${TD} w-[90px]`}>
+                        <td className={`${TD} w-22.5`}>
                           <input className={`${CELL} text-right font-mono`} inputMode="decimal" value={l.quantity_per_unit} onChange={(e) => patchLine(l.key, { quantity_per_unit: e.target.value })} aria-label={`Line ${i + 1} quantity per unit`} />
                         </td>
-                        <td className={`${TD} w-[60px]`}>
+                        <td className={`${TD} w-15`}>
                           <input className={CELL} list={uomListId} value={l.uom} onChange={(e) => patchLine(l.key, { uom: e.target.value })} placeholder="kg" aria-label={`Line ${i + 1} UOM`} />
                         </td>
-                        <td className={`${TD} w-[70px]`}>
+                        <td className={`${TD} w-17.5`}>
                           <input className={`${CELL} text-right font-mono`} inputMode="decimal" value={l.loss_pct} onChange={(e) => patchLine(l.key, { loss_pct: e.target.value })} aria-label={`Line ${i + 1} loss percent`} />
                         </td>
-                        <td className={`${TD} w-[110px]`}>
+                        <td className={`${TD} w-27.5`}>
                           <input className={CELL} list={godownListId} value={l.godown} onChange={(e) => patchLine(l.key, { godown: e.target.value })} placeholder="Factory" aria-label={`Line ${i + 1} godown`} />
                         </td>
-                        <td className={`${TD} w-[60px] text-center`}>
+                        <td className={`${TD} w-15 text-center`}>
                           <input type="checkbox" checked={l.can_use_offgrade} onChange={(e) => patchLine(l.key, { can_use_offgrade: e.target.checked })} aria-label={`Line ${i + 1} can use off-grade`} />
                         </td>
-                        <td className={`${TD} w-[70px]`}>
+                        <td className={`${TD} w-17.5`}>
                           <input className={`${CELL} text-right font-mono`} inputMode="decimal" value={l.offgrade_max_pct} onChange={(e) => patchLine(l.key, { offgrade_max_pct: e.target.value })} aria-label={`Line ${i + 1} off-grade max percent`} />
                         </td>
-                        <td className={`${TD} w-[90px]`}>
+                        <td className={`${TD} w-22.5`}>
                           <input className={`${CELL} text-right font-mono`} inputMode="decimal" value={l.unit_rate_inr} onChange={(e) => patchLine(l.key, { unit_rate_inr: e.target.value })} aria-label={`Line ${i + 1} unit rate`} />
                         </td>
-                        <td className={`${TD} w-[150px]`}>
+                        <td className={`${TD} w-37.5`}>
                           <input className={CELL} list={stageListId} value={l.process_stage} onChange={(e) => patchLine(l.key, { process_stage: e.target.value })} placeholder="e.g. Packing" aria-label={`Line ${i + 1} process stage`} />
                         </td>
-                        <td className={`${TD} w-[100px]`}>
+                        <td className={`${TD} w-25`}>
                           <select className={CELL} value={l.staging_method} onChange={(e) => patchLine(l.key, { staging_method: e.target.value as "" | BomStagingMethod })} aria-label={`Line ${i + 1} staging method`}>
                             <option value="">—</option>
                             {STAGING.map((m) => (
@@ -488,10 +488,10 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
                             ))}
                           </select>
                         </td>
-                        <td className={`${TD} min-w-[170px]`}>
+                        <td className={`${TD} min-w-42.5`}>
                           <input className={CELL} value={l.consumed_at_stage} onChange={(e) => patchLine(l.key, { consumed_at_stage: e.target.value })} aria-label={`Line ${i + 1} consumed at stage`} />
                         </td>
-                        <td className={`${TD} whitespace-nowrap w-[72px]`}>
+                        <td className={`${TD} whitespace-nowrap w-18`}>
                           <RowButtons
                             label={`line ${i + 1}`}
                             first={i === 0}
@@ -507,7 +507,7 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
                 </tbody>
               </table>
             </div>
-            <p className="mt-1.5 text-[10px] text-[var(--text-muted)]">
+            <p className="mt-1.5 text-[10px] text-(--text-muted)">
               Material searches the article master as you type (↓ to open, Enter to pick), or use ☰ to browse it by type → category → sub category; picking an RM / PM / SFG article sets the Type. Order here becomes the line number. Quantities are per ONE unit of FG.
               {isEdit ? " * marks a line that will be inserted; a line a job card already uses cannot be removed." : ""}
             </p>
@@ -522,12 +522,12 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
             }
           >
             {route.length === 0 ? (
-              <p className="text-[11px] italic text-[var(--text-secondary)] border border-dashed border-[var(--aws-border)] rounded-sm px-2 py-1.5">
+              <p className="text-[11px] italic text-(--text-secondary) border border-dashed border-(--aws-border) rounded-sm px-2 py-1.5">
                 No processes on this BOM&rsquo;s route{isEdit && routeDirty ? " — saving will clear the route" : ""}. Use &ldquo;+ Add process&rdquo; to add one.
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1300px] text-[11px] border-collapse border border-[var(--aws-border)] bg-white">
+                <table className="w-full min-w-325 text-[11px] border-collapse border border-(--aws-border) bg-white">
                   <thead>
                     <tr>
                       <th scope="col" className={`${TH} text-right`}>#</th>
@@ -551,8 +551,8 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
                   <tbody>
                     {route.map((st, i) => (
                       <tr key={st.key}>
-                        <td className={`${TD} text-right font-mono text-[var(--text-muted)] w-[40px]`}>{i + 1}</td>
-                        <td className={`${TD} min-w-[220px]`}>
+                        <td className={`${TD} text-right font-mono text-(--text-muted) w-10`}>{i + 1}</td>
+                        <td className={`${TD} min-w-55`}>
                           <SearchSelect<BomProcessOption>
                             value={st.process_name}
                             onChange={(v) => patchStep(st.key, { process_name: v })}
@@ -563,7 +563,7 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
                             renderOption={(o) => (
                               <>
                                 <span className="truncate">{o.process_name}</span>
-                                <span className="ml-auto shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                                <span className="ml-auto shrink-0 font-mono text-[10px] text-(--text-muted)">
                                   {o.boms} BOM{o.boms === 1 ? "" : "s"}
                                   {o.stage ? ` · ${o.stage}` : ""}
                                 </span>
@@ -577,40 +577,40 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
                             menuWidth={420}
                           />
                         </td>
-                        <td className={`${TD} w-[120px]`}>
+                        <td className={`${TD} w-30`}>
                           <input className={`${CELL} font-mono`} value={st.stage} onChange={(e) => patchStep(st.key, { stage: e.target.value })} placeholder="auto" aria-label={`Process ${i + 1} stage slug`} />
                         </td>
-                        <td className={`${TD} w-[70px]`}>
+                        <td className={`${TD} w-17.5`}>
                           <input className={`${CELL} text-right font-mono`} inputMode="decimal" value={st.std_time_min} onChange={(e) => patchStep(st.key, { std_time_min: e.target.value })} aria-label={`Process ${i + 1} standard minutes`} />
                         </td>
-                        <td className={`${TD} w-[70px]`}>
+                        <td className={`${TD} w-17.5`}>
                           <input className={`${CELL} text-right font-mono`} inputMode="decimal" value={st.loss_pct} onChange={(e) => patchStep(st.key, { loss_pct: e.target.value })} aria-label={`Process ${i + 1} loss percent`} />
                         </td>
-                        <td className={`${TD} w-[120px]`}>
+                        <td className={`${TD} w-30`}>
                           <input className={CELL} value={st.qc_check} onChange={(e) => patchStep(st.key, { qc_check: e.target.value })} aria-label={`Process ${i + 1} QC check`} />
                         </td>
-                        <td className={`${TD} w-[110px]`}>
+                        <td className={`${TD} w-27.5`}>
                           <input className={CELL} value={st.machine_type} onChange={(e) => patchStep(st.key, { machine_type: e.target.value })} aria-label={`Process ${i + 1} machine type`} />
                         </td>
-                        <td className={`${TD} w-[130px]`}>
+                        <td className={`${TD} w-32.5`}>
                           <input className={CELL} value={st.practical_operation} onChange={(e) => patchStep(st.key, { practical_operation: e.target.value })} aria-label={`Process ${i + 1} practical operation`} />
                         </td>
-                        <td className={`${TD} w-[100px]`}>
+                        <td className={`${TD} w-25`}>
                           <input className={CELL} value={st.stage_bucket} onChange={(e) => patchStep(st.key, { stage_bucket: e.target.value })} placeholder="Final FG" aria-label={`Process ${i + 1} stage bucket`} />
                         </td>
-                        <td className={`${TD} w-[70px]`}>
+                        <td className={`${TD} w-17.5`}>
                           <input className={CELL} value={st.input_kind} onChange={(e) => patchStep(st.key, { input_kind: e.target.value })} placeholder="RM" aria-label={`Process ${i + 1} input kind`} />
                         </td>
-                        <td className={`${TD} w-[70px]`}>
+                        <td className={`${TD} w-17.5`}>
                           <input className={CELL} value={st.output_kind} onChange={(e) => patchStep(st.key, { output_kind: e.target.value })} placeholder="FG" aria-label={`Process ${i + 1} output kind`} />
                         </td>
-                        <td className={`${TD} w-[90px]`}>
+                        <td className={`${TD} w-22.5`}>
                           <input className={`${CELL} font-mono`} value={st.input_code} onChange={(e) => patchStep(st.key, { input_code: e.target.value })} aria-label={`Process ${i + 1} input code`} />
                         </td>
-                        <td className={`${TD} w-[90px]`}>
+                        <td className={`${TD} w-22.5`}>
                           <input className={`${CELL} font-mono`} value={st.output_code} onChange={(e) => patchStep(st.key, { output_code: e.target.value })} aria-label={`Process ${i + 1} output code`} />
                         </td>
-                        <td className={`${TD} whitespace-nowrap w-[72px]`}>
+                        <td className={`${TD} whitespace-nowrap w-18`}>
                           <RowButtons
                             label={`process ${i + 1}`}
                             first={i === 0}
@@ -626,14 +626,14 @@ export function BomForm(props: BomFormMode & { onClose: () => void; onSaved: (r:
                 </table>
               </div>
             )}
-            <p className="mt-1.5 text-[10px] text-[var(--text-muted)]">
+            <p className="mt-1.5 text-[10px] text-(--text-muted)">
               Order here is the route sequence. Pick a process other BOMs use (↓ lists them) or type a new one; the stage slug is derived from the name when blank.
             </p>
           </Section>
         </div>
 
-        <footer className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-t border-[var(--aws-border)]">
-          <p className="text-[11px] text-[var(--text-muted)] max-w-[640px]">
+        <footer className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-t border-(--aws-border)">
+          <p className="text-[11px] text-(--text-muted) max-w-160">
             {isEdit
               ? "Only the fields you changed are sent. Existing lines keep their ids."
               : "RM / PM lines that are not in the Tally BOM sheet may be removed by the next Tally refresh."}
@@ -675,7 +675,7 @@ function Section({ title, right, children }: { title: string; right?: ReactNode;
   return (
     <section>
       <div className="flex items-center justify-between gap-2 mb-1.5">
-        <h3 className="text-[10px] uppercase tracking-wide font-bold text-[var(--text-muted)]">{title}</h3>
+        <h3 className="text-[10px] uppercase tracking-wide font-bold text-(--text-muted)">{title}</h3>
         {right}
       </div>
       {children}
@@ -698,12 +698,12 @@ function Field({
 }) {
   return (
     <label className={`flex flex-col gap-1 min-w-0 ${wide ? "sm:col-span-2" : ""}`}>
-      <span className="text-[10px] uppercase tracking-wide font-bold text-[var(--text-muted)]">
+      <span className="text-[10px] uppercase tracking-wide font-bold text-(--text-muted)">
         {label}
-        {required ? <span className="text-[var(--aws-error)]"> *</span> : null}
+        {required ? <span className="text-(--aws-error)"> *</span> : null}
       </span>
       {children}
-      {hint ? <span className="text-[10px] text-[var(--text-muted)]">{hint}</span> : null}
+      {hint ? <span className="text-[10px] text-(--text-muted)">{hint}</span> : null}
     </label>
   );
 }
@@ -735,7 +735,7 @@ function RowButtons({
           <polyline points="6 9 12 15 18 9" />
         </svg>
       </button>
-      <button type="button" onClick={onRemove} aria-label={`Remove ${label}`} title={`Remove ${label}`} className={`${ICON_BTN} hover:text-[var(--aws-error)]`}>
+      <button type="button" onClick={onRemove} aria-label={`Remove ${label}`} title={`Remove ${label}`} className={`${ICON_BTN} hover:text-(--aws-error)`}>
         <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" aria-hidden>
           <line x1="18" y1="6" x2="6" y2="18" />
           <line x1="6" y1="6" x2="18" y2="18" />

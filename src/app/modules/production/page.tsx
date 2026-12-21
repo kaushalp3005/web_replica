@@ -16,7 +16,7 @@ import { BackLink } from "@/components/BackLink";
 type SubModule = {
   title: string;
   description: string;
-  group: "Sales" | "Planning" | "Execution" | "Inventory" | "Monitoring";
+  group: "Sales" | "Process Order" | "Execution" | "Inventory" | "Monitoring";
   route: string;
   implemented: boolean;
   // Toggle to remove a module from the landing without deleting the entry —
@@ -30,9 +30,9 @@ type SubModule = {
 const SUB_MODULES: SubModule[] = [
   { group: "Sales",      title: "SO Creation",        description: "Upload Sales Register, create or update Sales Orders, reconcile GST.",                                                                                  route: "/modules/production/so-creation", implemented: true },
   { group: "Sales",      title: "Pending Orders",     description: "Per SO line: ordered − invoiced = pending, by ageing, factory, floor and customer, in the Pending orders sheet's columns.",                  route: "/modules/production/so-creation/pending-orders", implemented: true },
-  { group: "Planning",   title: "Planning",           description: "Track open SO demand by entity, filter by customer / SO / article, set deadlines, and bundle selected articles into a plan.",                          route: "/modules/production/planning",    implemented: true, hidden: true },
-  { group: "Planning",   title: "Plan List",          description: "Review draft / approved / executed plans · approve drafts or cancel them with a reason.",                                                              route: "/modules/production/plan-list",   implemented: true },
-  { group: "Planning",   title: "Plan Builder",       description: "Interactive plan editor with capacity and BOM constraints.",                                                                                            route: "/modules/production/plan-builder",implemented: false, hidden: true },
+  { group: "Process Order", title: "Process Order",   description: "Track open SO demand by entity, filter by customer / SO / article, set deadlines, and bundle selected articles into a process order.",                          route: "/modules/production/planning",    implemented: true, hidden: true },
+  { group: "Process Order", title: "Process Order List", description: "Review draft / approved / executed process orders · approve drafts or cancel them with a reason.",                                                              route: "/modules/production/plan-list",   implemented: true },
+  { group: "Process Order", title: "Process Order Builder",       description: "Interactive process order editor with capacity and BOM constraints.",                                                                                            route: "/modules/production/plan-builder",implemented: false, hidden: true },
   { group: "Execution",  title: "Job Cards",          description: "Track job-card lifecycle across the factory floor.",                                                                                                    route: "/modules/job-card",               implemented: true },
   { group: "Execution",  title: "Carton Labels",      description: "DMart carton stickers per article: name as printed, MRP, packets per carton, shelf life, importer and EAN.",                                        route: "/modules/production/carton-labels", implemented: true },
   { group: "Execution",  title: "Team Dashboard",     description: "Per-team view of in-progress and pending job cards.",                                                                                                   route: "/modules/production/team",        implemented: false, hidden: true },
@@ -45,7 +45,7 @@ const SUB_MODULES: SubModule[] = [
   { group: "Monitoring", title: "Alerts",             description: "Open alerts requiring operator attention.",                                                                                                            route: "/modules/production/alerts",      implemented: false, hidden: true },
 ];
 
-const GROUPS = ["Sales", "Planning", "Execution", "Inventory", "Monitoring"] as const;
+const GROUPS = ["Sales", "Process Order", "Execution", "Inventory", "Monitoring"] as const;
 
 export default function ProductionLandingPage() {
   const router = useRouter();
@@ -114,7 +114,7 @@ export default function ProductionLandingPage() {
         <div className="mb-6">
           <h1 className="text-[22px] leading-[28px] font-semibold text-[var(--text-primary)]">Production</h1>
           <p className="text-[13px] text-[var(--text-secondary)] mt-1">
-            SO creation, planning, execution, and floor-side dashboards.
+            SO creation, process orders, execution, and floor-side dashboards.
           </p>
         </div>
 

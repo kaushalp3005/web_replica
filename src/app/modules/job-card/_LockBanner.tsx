@@ -165,7 +165,7 @@ function humaniseReason(raw: string): string {
     case "audit_hold":
       return "Held for audit review. Operational edits are paused.";
     case "amendment_in_progress":
-      return "BOM / plan amendment under review. Edits are paused until the amendment is approved or rejected.";
+      return "BOM / process order amendment under review. Edits are paused until the amendment is approved or rejected.";
     default:
       // Fallback: render the raw reason but make snake_case readable.
       return raw.replace(/_/g, " ");

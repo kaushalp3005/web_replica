@@ -27,7 +27,8 @@ import {
   formatQty, formatWhen, REQUISITION_STATUSES, STATUS_LABEL, storeResponseLine, type RequisitionStatus,
 } from "@/lib/floor-requisition-form";
 import {
-  listFloorRequisitions, RequisitionApiError, type FloorRequisition, type FloorRequisitionPage,
+  listFloorRequisitions, RequisitionApiError, requisitionTargetHref, requisitionTargetLabel,
+  type FloorRequisition, type FloorRequisitionPage,
 } from "@/lib/floor-requisitions";
 import { useHasPermission, useMe, useRequireAuth, useRequireModuleAccess, useUserInitial } from "@/lib/user";
 import { IssueDialog } from "./_IssueDialog";
@@ -317,8 +318,8 @@ export default function FloorRequisitionsPage() {
                     <tr key={r.requisition_id}>
                       <td className={`${TD} font-mono whitespace-nowrap`}>#{r.requisition_id}</td>
                       <td className={`${TD} whitespace-nowrap`}>
-                        <Link href={`/modules/job-card/${r.job_card_id}`} className="text-[var(--aws-link)] underline">
-                          {r.job_card_id}
+                        <Link href={requisitionTargetHref(r)} className="text-[var(--aws-link)] underline">
+                          {r.job_card_id ?? requisitionTargetLabel(r)}
                         </Link>
                       </td>
                       <td className={TD}>{r.warehouse} · {r.floor}</td>
@@ -367,8 +368,8 @@ export default function FloorRequisitionsPage() {
                       <dd className="font-mono">#{r.requisition_id}</dd>
                       <dt className="text-[var(--text-muted)]">Job card</dt>
                       <dd>
-                        <Link href={`/modules/job-card/${r.job_card_id}`} className="text-[var(--aws-link)] underline">
-                          {r.job_card_id}
+                        <Link href={requisitionTargetHref(r)} className="text-[var(--aws-link)] underline">
+                          {r.job_card_id ?? requisitionTargetLabel(r)}
                         </Link>
                       </dd>
                       <dt className="text-[var(--text-muted)]">Place</dt>

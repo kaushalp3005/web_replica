@@ -54,7 +54,8 @@ import { rmArticleOptions } from "@/lib/box-scan";
 import { MaterialAllocationTab } from "./_MaterialAllocationTab";
 import { rollupByArticle, matchIssues, varianceBaseline, type ArticleIssue, type VarianceBaseline } from "@/lib/scanRollup";
 import { boxingState, rollupBoxesByBatch, type BoxingBatch } from "@/lib/job-card-boxing";
-import { SfgProducedBoxes, type BatchOpt } from "./_SfgProducedBoxes";
+import { SfgProducedBoxes, type BatchOpt, type BoxOutput } from "./_SfgProducedBoxes";
+import { OutputBreakdown } from "./_OutputBreakdown";
 import { EditHeaderDialog, HEADER_PATCHABLE_STATUSES, ManageQualityRowsDialog } from "./_JcDialogs";
 import type { BoxLabelContext } from "./boxLabel";
 import { cartonCustomerOf } from "@/lib/carton-labels";
@@ -1289,7 +1290,7 @@ function PageHeader({
         <HeaderMeta label="Qty" value={fmtKg(detail.planned_qty_kg)} highlight={changedKeys.has("planned_qty_kg")} />
         <HeaderMeta label="Plant" value={detail.factory || "—"} />
         <HeaderMeta label="Floor" value={detail.floor || "—"} highlight={changedKeys.has("floor")} />
-        <HeaderMeta label="Plan" value={detail.plan_id ? `#${detail.plan_id}` : "—"} />
+        <HeaderMeta label="Process Order" value={detail.plan_id ? `#${detail.plan_id}` : "—"} />
       </dl>
     </div>
   );
@@ -2683,6 +2684,7 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
   const canComplete = useHasPermission("production", "job_cards", "overview", "complete");
 
   const [boxes, setBoxes] = useState<SfgBoxRow[]>([]);
+  const [boxOutputs, setBoxOutputs] = useState<BoxOutput[]>([]);
   const [byBatch, setByBatch] = useState<BoxingBatch[]>([]); // per-batch box rollup from the same payload
   const [batches, setBatches] = useState<BatchRow[]>([]); // full rows — drives both the box grouping and the live accounting table
 
@@ -2714,9 +2716,11 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
     try {
       const res = await apiFetch(`/api/v1/production/job-cards-v2/${jcId}/wip-boxes`);
       if (!res.ok) { setLoadErr(await readApiErrorMessage(res, "Could not load boxes")); return; }
-      const data = (await res.json()) as { boxes?: SfgBoxRow[]; by_batch?: BoxingBatch[] };
+      const data = (await res.json()) as { boxes?: SfgBoxRow[]; by_batch?: BoxingBatch[]; outputs?: BoxOutput[] };
       const rows = data.boxes ?? [];
       setBoxes(rows);
+      // The products a box can be for (a merged card with a separate SFG each).
+      setBoxOutputs(Array.isArray(data.outputs) ? data.outputs : []);
       // by_batch is the server's rollup. An older server doesn't send it, and the
       // banner must not simply vanish there — the same figures are derivable from
       // the box rows this payload already carries.
@@ -3076,7 +3080,7 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
                   gap, and the banner above reads the batch rows as well as the
                   boxes, so reloading only the boxes would hide it until the
                   operator switched tabs and came back. */}
-              <SfgProducedBoxes jcId={jcId} boxes={boxes} batches={batches} labelContext={labelContext} changedKeys={changedKeys} onReload={() => { void loadBoxes(); void loadBatches(); }} focusBatchId={focusBatchId} onFocusConsumed={onFocusConsumed} />
+              <SfgProducedBoxes jcId={jcId} outputs={boxOutputs} boxes={boxes} batches={batches} labelContext={labelContext} changedKeys={changedKeys} onReload={() => { void loadBoxes(); void loadBatches(); }} focusBatchId={focusBatchId} onFocusConsumed={onFocusConsumed} />
             </>
           )}
         </Panel>
@@ -6456,6 +6460,22 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
             </button>
           </p>
         ) : null}
+
+        {/* SFG output + process loss per process (and per raw material where the
+            process keeps materials apart). Its totals fill Process Loss and —
+            when the last step makes this card's output and no boxes do — FG
+            Actual Kg; the page's own Save stores them as before. */}
+        <OutputBreakdown
+          jcId={detail.job_card_id}
+          batchId={selectedBatchId}
+          disabled={inputsDisabled}
+          fgFromBoxes={!!boxFg}
+          reloadKey={detail}
+          onApplied={(totals) => {
+            onChangeProcessLoss(String(totals.loss_kg));
+            if (totals.fg_kg != null && !boxFg) onChangeFgActualKg(String(totals.fg_kg));
+          }}
+        />
 
         {/* Slice 5: SFG inventory picker — only on a consuming stage (this JC
             doesn't produce SFG) that has an SFG#### to issue (chain input_code

@@ -1,6 +1,6 @@
 // node src/lib/floorChoices.test.ts
 import {
-  allowedFloorsFor, canonicalFloor, chainFloorProblems, finishedCardMoved, floorChoicesFor, floorScopeNote,
+  allowedFloorsFor, bomDefaultFloor, bomFloorsOffered, canonicalFloor, chainFloorProblems, finishedCardMoved, floorChoicesFor, floorScopeNote,
   liveEditTouched, prefillFloor, productionFloors, stepCarded, stepFloorTouched, touchedFloors,
 } from "./floorChoices.ts";
 
@@ -25,6 +25,22 @@ check("prefill: declared spelling", prefillFloor("A-185", "roasting area"), "Roa
 check("prefill: a saved card's spelling", prefillFloor("A-185", "Roasting Area", ["roasting area"]), "roasting area");
 check("prefill: not a production floor here", prefillFloor("A-185", "A185 Cold"), "");
 check("prefill: no list", prefillFloor("F53", "Bay 2"), "Bay 2");
+
+// Floors a BOM lists, matched to the floors a picker offers.
+const w202 = productionFloors("W202");
+check("bom floor: declared spelling", bomDefaultFloor(["Lower Basement"], w202), "Lower Basement");
+check("bom floor: any case and spacing", bomDefaultFloor(["  terrace "], w202), "Terrace");
+check("bom floor: 2nd Floor is Second Floor", bomDefaultFloor(["2nd Floor"], w202), "Second Floor");
+check("bom floor: 1st Floor Mezanine is First Floor Mezz", bomDefaultFloor(["1st Floor Mezanine"], w202), "First Floor Mezz");
+check("bom floors: two listed, none pre-filled", bomDefaultFloor(["Lower Basement", "Upper Basement"], w202), null);
+check("bom floors: two listed, both offered, BOM order", bomFloorsOffered(["2nd Floor Mezanine", "2nd Floor"], w202), ["Second Floor Mezz", "Second Floor"]);
+check("bom floor: a partial name is not guessed", bomDefaultFloor(["Lower"], w202), null);
+check("bom floor: not a floor of this factory", bomDefaultFloor(["Ground Floor"], w202), null);
+check("bom floor: not a floor at all", bomFloorsOffered(["Production", "Packing"], w202), []);
+check("bom floor: none listed", bomDefaultFloor([], w202), null);
+check("bom floor: none listed (null)", bomDefaultFloor(null, w202), null);
+check("bom floor: only floors this person may pick", bomDefaultFloor(["Terrace"], ["Lower Basement"]), null);
+check("bom floor: listed twice counts once", bomDefaultFloor(["Terrace", "terrace"], w202), "Terrace");
 
 // Whose floors.
 check("admin: all", allowedFloorsFor(admin, "A185").length, 9);
@@ -152,7 +168,7 @@ check("own floors pass", chainFloorProblems(leader, "A-185", ["Roasting Area"]),
 // The "your floors" line.
 check("note: no limit", floorScopeNote(open, "A-185"), "No floor restriction on your profile, so all 9 floors of A-185 are listed.");
 check("note: planner", floorScopeNote(leader, "A-185", { anyFloorInFactory: true }),
-  "You can approve plans, so you can plan any of the 9 floors of A-185.");
+  "You can approve process orders, so you can use any of the 9 floors of A-185.");
 check("note: limited", floorScopeNote(leader, "A-185"),
   "From your profile — 1 of the 9 floors of A-185 is yours: Roasting Area. The others are greyed out; ask a planner to put work there.");
 check("note: no list", floorScopeNote(leader, "F53"), null);

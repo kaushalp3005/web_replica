@@ -121,7 +121,7 @@ export function PlanLineProcesses({ line, warehouse, entity, editable, onSaved, 
       return <span className="text-[var(--text-muted)]">— (couldn&apos;t load its processes)</span>;
     }
     if (saved.length === 0) {
-      return <span className="text-[var(--text-muted)]">No processes saved on this plan line.</span>;
+      return <span className="text-[var(--text-muted)]">No processes saved on this process order line.</span>;
     }
     const route = jobCardRoute(saved);
     return (
@@ -260,7 +260,7 @@ export function PlanLineProcesses({ line, warehouse, entity, editable, onSaved, 
       </fieldset>
       {saved.length === 1 ? (
         <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-          This plan line has one saved process; Create Job Card adds Packaging after it, as shown. Save to keep it on the plan.
+          This process order line has one saved process; Create Job Card adds Packaging after it, as shown. Save to keep it on the process order.
         </p>
       ) : null}
       <div className="mt-2 flex flex-wrap items-center gap-2">

@@ -8,10 +8,12 @@
 
 import { useEffect, useState } from "react";
 import { friendlyApiError } from "@/lib/apiErrors";
+import { COMMON_SFG_PROCESSES, isCommonSfgProcess } from "@/lib/processCatalog";
 import { planReleaseNote } from "@/lib/plan-outcome";
 import {
   type PlanRow,
   validateProcessMerge,
+  type ProcessMergeBy,
   createMergedProcessRun,
   type ProcessMergeGroup,
   type ProcessMergeValidation,
@@ -53,7 +55,7 @@ export function RowActions({
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); onCreateJobCard("create"); }}
-          title="Create a job card from one of this plan's articles (fresh, or an additional partial chain for the remaining balance)"
+          title="Create a job card from one of this process order's articles (fresh, or an additional partial chain for the remaining balance)"
           className="h-7 px-2.5 text-[11px] rounded-[2px] font-semibold border bg-[var(--aws-orange)] border-[var(--aws-orange-active)] hover:bg-[var(--aws-orange-hover)] text-white inline-flex items-center gap-1"
         >
           <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
@@ -66,7 +68,7 @@ export function RowActions({
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); onCreateJobCard("edit"); }}
-          title="Edit this plan's existing job cards"
+          title="Edit this process order's existing job cards"
           className={[
             "h-7 px-2.5 text-[11px] rounded-[2px] font-semibold border inline-flex items-center gap-1",
             // When Create is also shown, Edit becomes the secondary (outline)
@@ -128,12 +130,12 @@ export function MergeActionBar({ count, onClear, onMerge }: {
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-[var(--aws-orange-active)] bg-[#fff8f0]">
       <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-        {count} plan{count === 1 ? "" : "s"} selected
+        {count} process order{count === 1 ? "" : "s"} selected
       </span>
       <span className="text-[11px] text-[var(--text-muted)]">
         {ready
           ? "Merge products that share factory + floor + raw materials into one process run."
-          : "Select at least 2 plans to merge their process."}
+          : "Select at least 2 process orders to merge their process."}
       </span>
       <div className="ml-auto flex items-center gap-2">
         <button type="button" onClick={onClear}
@@ -165,10 +167,13 @@ type MergeMemberDraft = {
 const MERGE_INP =
   "h-8 px-2 text-[12px] rounded-[2px] bg-white border border-[var(--aws-border)] outline-none focus:border-[#9a393e] focus:shadow-[0_0_0_1px_#9a393e]";
 
-export function MergeProcessModal({ planIds, onClose, onDone }: {
+export function MergeProcessModal({ planIds, onClose, onDone, by = "rm" }: {
   planIds: number[];
   onClose: () => void;
   onDone: (msg: string) => void;
+  /** How the products are grouped: sharing a raw material (default), or
+   *  starting with the same process (the suggestion after Create Process Order). */
+  by?: ProcessMergeBy;
 }) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [val, setVal] = useState<ProcessMergeValidation | null>(null);
@@ -190,7 +195,7 @@ export function MergeProcessModal({ planIds, onClose, onDone }: {
   const idsKey = planIds.join(",");
   useEffect(() => {
     let alive = true;
-    validateProcessMerge(planIds)
+    validateProcessMerge(planIds, { by })
       .then((v) => {
         if (!alive) return;
         setVal(v);
@@ -204,6 +209,9 @@ export function MergeProcessModal({ planIds, onClose, onDone }: {
 
   const group: ProcessMergeGroup | null =
     val && chosenIdx >= 0 ? val.groups[chosenIdx] ?? null : null;
+  // Whether the run's last process turns its inputs into ONE SFG (Mixing,
+  // Blending ...) or keeps each product's apart (Sorting, Roasting ...).
+  const commonSfg = isCommonSfgProcess(procSteps[procSteps.length - 1]?.process);
 
   // The floors of the members' un-started cards the merge rebuilds: kept as
   // stored, and what the server compares the new run with (only floors that gain
@@ -272,8 +280,9 @@ export function MergeProcessModal({ planIds, onClose, onDone }: {
         wip_steps: procSteps.map((s, i) => ({
           process: s.process.trim(),
           floor: s.floor.trim(),
-          // Only the LAST shared step produces the group SFG the packaging consumes.
-          sfg_output: i === procSteps.length - 1 ? (sharedSfg.trim() || null) : null,
+          // Only the LAST shared step produces the group SFG the packaging
+          // consumes — and only where that process makes ONE (lib/processCatalog).
+          sfg_output: i === procSteps.length - 1 && commonSfg ? (sharedSfg.trim() || null) : null,
         })),
         per_member: members.map((m) => ({
           plan_line_id: m.plan_line_id,
@@ -323,7 +332,11 @@ export function MergeProcessModal({ planIds, onClose, onDone }: {
             ) : (
               <div className="space-y-3">
                 {(val?.groups.length ?? 0) === 0 ? (
-                  <p className="text-[var(--text-secondary)]">No products in your selection share a factory + floor + raw-material set, so nothing can be merged.</p>
+                  <p className="text-[var(--text-secondary)]">
+                    {by === "process"
+                      ? "No products in your selection start with the same process on the same factory + floor, so nothing can be merged."
+                      : "No products in your selection share a factory + floor + raw-material set, so nothing can be merged."}
+                  </p>
                 ) : (
                   <>
                     <p className="text-[11px] text-[var(--text-muted)]">Pick a group of products to run as one shared process:</p>
@@ -339,6 +352,9 @@ export function MergeProcessModal({ planIds, onClose, onDone }: {
                               <span className="font-semibold text-[var(--text-primary)] uppercase">{g.key.factory}</span>
                               <span className="text-[var(--text-muted)]">· {g.key.entity}</span>
                               <span className="text-[var(--text-muted)]">· floor {g.key.floor}</span>
+                              {g.key.process ? (
+                                <span className="px-1.5 py-0.5 rounded-full bg-[#fff1e0] text-[#9a4a00] text-[10px] font-semibold">{g.key.process}</span>
+                              ) : null}
                               {g.key.rm_articles.map((a) => (
                                 <span key={a} className="px-1.5 py-0.5 rounded-full bg-[#eef2ff] text-[#4338ca] text-[10px]">{a}</span>
                               ))}
@@ -406,7 +422,9 @@ export function MergeProcessModal({ planIds, onClose, onDone }: {
                 Shared process for <strong className="text-[var(--text-primary)]">{group.members.length}</strong> products on floor <strong className="text-[var(--text-primary)]">{group.key.floor}</strong> · combined <strong className="text-[var(--text-primary)]">{mergedQty} kg</strong>.
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wide font-semibold text-[var(--text-secondary)] mb-1">Process steps · last step produces the shared SFG</div>
+                <div className="text-[10px] uppercase tracking-wide font-semibold text-[var(--text-secondary)] mb-1">
+                  Process steps · {commonSfg ? "last step produces the shared SFG" : "each product keeps its own SFG"}
+                </div>
                 <div className="space-y-2">
                   {procSteps.map((s, i) => (
                     <div key={i} className="flex items-center gap-2">
@@ -426,7 +444,15 @@ export function MergeProcessModal({ planIds, onClose, onDone }: {
                   onClick={() => setProcSteps((ps) => [...ps, { process: "", floor: prefillFloor(mergeWh, group.key.floor, rebuilt) }])}>+ Add process step</button>
                 {floorNote ? <p className="mt-1 text-[10px] text-[var(--text-muted)]">{floorNote}</p> : null}
               </div>
-              <label className="block">
+              {!commonSfg ? (
+                <p className="rounded border border-[var(--aws-border)] bg-[var(--surface-subtle)] px-2.5 py-2 text-[11px] text-[var(--text-secondary)]">
+                  <strong className="text-[var(--text-primary)]">{procSteps[procSteps.length - 1]?.process.trim() || "This process"}</strong> keeps
+                  each product&apos;s material apart, so this job card has no shared SFG: every product comes out as its own SFG and
+                  goes to its own packaging card. Boxes printed on the card are marked for the product they hold. A shared SFG is
+                  made only by {COMMON_SFG_PROCESSES.join(", ")}.
+                </p>
+              ) : null}
+              <label className={commonSfg ? "block" : "hidden"}>
                 <span className="block text-[10px] uppercase tracking-wide font-semibold text-[var(--text-secondary)] mb-1">Shared SFG code (roasted/processed intermediate)</span>
                 <input value={sharedSfg} onChange={(e) => setSharedSfg(e.target.value)} placeholder="Blank: the first product's routed SFG" className={`w-full ${MERGE_INP}`} />
                 <span className="block text-[10px] text-[var(--text-muted)] mt-0.5">
@@ -609,7 +635,7 @@ export function DispatchModal({
           <div className="min-w-0">
             <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">Dispatch to</h2>
             <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 truncate">
-              {plan.plan_name || `Plan #${plan.plan_id}`} · packaging → billing / operations / stores
+              {plan.plan_name || `Process Order #${plan.plan_id}`} · packaging → billing / operations / stores
             </p>
           </div>
           <button
@@ -629,7 +655,7 @@ export function DispatchModal({
           <div>
             <span className="block text-[11px] uppercase tracking-wide font-semibold text-[var(--text-secondary)] mb-1.5">Article</span>
             {lines.length === 0 ? (
-              <p className="text-[12px] text-[var(--text-muted)] italic">This plan has no articles.</p>
+              <p className="text-[12px] text-[var(--text-muted)] italic">This process order has no articles.</p>
             ) : (
               <ul className="space-y-1">
                 {lines.map((l, i) => {

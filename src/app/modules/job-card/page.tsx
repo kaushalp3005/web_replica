@@ -1136,7 +1136,7 @@ function PlanMergedCard({ group, onReload }: { group: PlanGroup; onReload: () =>
   // so the label is constant across the chain's stages. Shown as the card's
   // hover title so operators can tell sibling chains apart unambiguously.
   const batchLabel = (first?.batch_number ?? "").replace(/-S\d+$/i, "")
-    || (group.plan_id != null ? `Plan #${group.plan_id}` : "Chain");
+    || (group.plan_id != null ? `Process Order #${group.plan_id}` : "Chain");
 
   function openStage(jcId: number) {
     patchListCache({ scrollY: typeof window !== "undefined" ? window.scrollY : 0 });
@@ -1157,7 +1157,7 @@ function PlanMergedCard({ group, onReload }: { group: PlanGroup; onReload: () =>
             className="font-mono text-[10px] uppercase tracking-wide font-bold text-[var(--text-muted)] truncate"
             title={batchLabel}
           >
-            {group.plan_id != null ? `Plan #${group.plan_id}` : "Chain"}
+            {group.plan_id != null ? `Process Order #${group.plan_id}` : "Chain"}
           </span>
           <span className="text-[10px] font-semibold text-[var(--text-secondary)] shrink-0 flex items-center gap-1.5">
             <span>{group.stages.length} step{group.stages.length === 1 ? "" : "s"} · {fmtBatch(batchQty)}</span>
@@ -1177,8 +1177,8 @@ function PlanMergedCard({ group, onReload }: { group: PlanGroup; onReload: () =>
           {first?.plan_date ? (
             <>
               <span>·</span>
-              <span title="Plan date" className="font-medium text-[var(--text-secondary)]">
-                Plan {fmtPlanDate(first.plan_date)}
+              <span title="Process order date" className="font-medium text-[var(--text-secondary)]">
+                Process Order {fmtPlanDate(first.plan_date)}
               </span>
             </>
           ) : null}

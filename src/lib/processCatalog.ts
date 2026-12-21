@@ -30,6 +30,26 @@ export const PROCESS_OPTIONS: readonly string[] = [
   "Monocarton",
 ] as const;
 
+// ── One common SFG, or one per article ─────────────────────────────────────
+// Mirror of backend production/services/process_rules.py (decided 21 Dec 2026).
+// These processes turn their inputs into ONE output; every other process keeps
+// each article's material apart (ten articles roasted on one job card come out
+// as ten SFGs). A merged job card has a shared SFG only for a process here.
+export const COMMON_SFG_PROCESSES: readonly string[] = [
+  "Mixing", "Blending", "Bar Forming", "Krugger", "Stuffing", "Enrobing", "Chocolate",
+] as const;
+
+// Fragments, so the route master's spellings ("Create WIP: Blend & Form",
+// "Enrobe / Choco-Coat", "Mixing + Krugger", "Kruger") classify like the
+// dropdown's. A combined step is common when any part of it is.
+const _COMMON_SFG_FRAGMENTS = ["mix", "blend", "bar form", "krug", "stuff", "enrob", "choco"];
+
+/** True when the process turns its inputs into ONE common SFG. */
+export function isCommonSfgProcess(name: string | null | undefined): boolean {
+  const text = (name ?? "").toLowerCase().replace(/_/g, " ").split(/\s+/).filter(Boolean).join(" ");
+  return text !== "" && _COMMON_SFG_FRAGMENTS.some((f) => text.includes(f));
+}
+
 // Normalise legacy spellings (e.g. "De-Seeding" → "De-seeding") so the
 // dropdown highlights the right option for BOMs created before we
 // standardised the catalog. Key-by-lowercase; preserves the canonical

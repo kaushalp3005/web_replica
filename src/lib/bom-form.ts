@@ -56,6 +56,12 @@ export const LINE_STAGE_SUGGESTIONS = [
 // both this form and the server refuse it with the field named.
 export const PCT_MAX = 99.999;
 
+// NUMERIC(9,8) on bom_header.allowed_balance_tolerance_pct (migration 153; it
+// was (5,4), which stored 0.00001 as 0). A positive value below this rounds to
+// 0, and 0 means "only an exact balance closes", so it is refused, not stored.
+export const TOL_DECIMALS = 8;
+export const MIN_TOLERANCE = 0.00000001;
+
 // NUMERIC(15,3) on bom_line.quantity_per_unit: anything below this rounds to
 // 0.000 and the planner indents nothing for the line.
 export const MIN_QTY_PER_UNIT = 0.001;
@@ -143,9 +149,17 @@ export function asText(v: unknown): string {
 }
 export function numText(v: unknown): string {
   if (v == null) return "";
-  if (typeof v === "number") return Number.isFinite(v) ? String(v) : "";
+  if (typeof v === "number") return Number.isFinite(v) ? plainNumber(v) : "";
   if (typeof v === "string") return v.trim();
   return "";
+}
+// String(0.00000001) is "1e-8": correct, but not what anyone expects to see or
+// edit in a form field. Small values are written out in full instead, to the
+// most decimals any BOM column holds, with the trailing zeros dropped.
+function plainNumber(n: number): string {
+  const s = String(n);
+  if (!/e/i.test(s)) return s;
+  return n.toFixed(TOL_DECIMALS).replace(/\.?0+$/, "");
 }
 export function listText(v: unknown): string {
   return Array.isArray(v) ? v.map((x) => asText(x).trim()).filter(Boolean).join(", ") : "";
@@ -427,6 +441,10 @@ export function validate(h: HeaderDraft, lines: LineDraft[], route: StepDraft[])
   for (const [label, v, opts] of headerChecks) {
     const p = badNumber(label, v, opts);
     if (p) return p;
+  }
+  const tol = Number(h.allowed_balance_tolerance_pct.trim());
+  if (tol > 0 && Number(tol.toFixed(TOL_DECIMALS)) < MIN_TOLERANCE) {
+    return `Balance tolerance ${h.allowed_balance_tolerance_pct.trim()} rounds to 0 at ${TOL_DECIMALS} decimals — use at least ${MIN_TOLERANCE.toFixed(TOL_DECIMALS)}, or 0 for an exact balance.`;
   }
   if (h.effective_from && h.effective_to && h.effective_to < h.effective_from) {
     return "Effective-to cannot be before effective-from.";

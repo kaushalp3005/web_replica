@@ -12,7 +12,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { friendlyApiError } from "@/lib/apiErrors";
 import { formatQty, formatWhen, STATUS_LABEL, type RequisitionStatus } from "@/lib/floor-requisition-form";
-import { cancelFloorRequisition, RequisitionConflictError, type FloorRequisition } from "@/lib/floor-requisitions";
+import { cancelFloorRequisition, RequisitionConflictError, requisitionTargetLabel, type FloorRequisition } from "@/lib/floor-requisitions";
 
 export const FIELD =
   "h-8 px-2 text-[13px] rounded-[2px] bg-white border border-[var(--aws-border-strong)] outline-none " +
@@ -135,7 +135,7 @@ export function RequisitionFacts({ r }: { r: FloorRequisition }) {
       <dt className={DT}>Article</dt>
       <dd className="break-words">{r.material_sku_name}{r.item_type ? ` · ${r.item_type}` : ""}</dd>
       <dt className={DT}>Place</dt>
-      <dd className="break-words">{r.warehouse} · {r.floor} · Job card {r.job_card_id}</dd>
+      <dd className="break-words">{r.warehouse} · {r.floor} · {r.job_card_id != null ? `Job card ${r.job_card_id}` : requisitionTargetLabel(r)}</dd>
       <dt className={DT}>Requested</dt>
       <dd className="font-mono tabular-nums">{formatQty(r.requested_qty, r.requested_unit)}</dd>
       {r.shortage_qty != null ? (

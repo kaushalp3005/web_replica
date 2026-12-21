@@ -24,7 +24,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { StatusTag } from "@/components/floor-requisitions/RequisitionUi";
 import { formatQty, formatWhen, STORE_RESPONSE_LABEL } from "@/lib/floor-requisition-form";
-import type { FloorRequisition } from "@/lib/floor-requisitions";
+import { requisitionTargetLabel, type FloorRequisition } from "@/lib/floor-requisitions";
 import { formatSpan, issuedDelta, placeReport, spanBetween } from "@/lib/request-report";
 
 const SECTION = "text-[10px] font-bold uppercase tracking-wide text-[var(--text-muted)] mb-1";
@@ -138,7 +138,7 @@ export function RequestReport({
         <section>
           <h5 className={SECTION}>Job card</h5>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-            <Row label="Number"><span className="font-mono">{jc?.job_card_number ?? `#${r.job_card_id}`}</span></Row>
+            <Row label="Number"><span className="font-mono">{requisitionTargetLabel(r)}</span></Row>
             {jc ? (
               <>
                 <Row label="Product">{jc.fg_sku_name}</Row>

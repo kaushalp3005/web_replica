@@ -992,8 +992,8 @@ export default function SoCreationPage() {
             {pb.creatingPlan
               ? "Creating…"
               : pb.selectedIds.size > 0
-                ? `Create Plan · ${pb.selectedIds.size}`
-                : "Create Plan"}
+                ? `Create Process Order · ${pb.selectedIds.size}`
+                : "Create Process Order"}
           </button>
           ) : null}
         </div>
@@ -1162,8 +1162,8 @@ export default function SoCreationPage() {
         onRemoveStep={pb.removeCardStep}
         onRefreshSteps={pb.refreshCardSteps}
         onCreateBom={pb.createCardBom}
-        // SFG stage drives routing here — no hand-edited process route.
-        showSteps={false}
+        // The article's processes and floors, from its BOM, editable for this
+        // process order only (showSteps defaults to true).
       />
 
       {/* After Create Plan the selection clears and the new plans show here. */}
@@ -1424,7 +1424,7 @@ function Toolbar({
               ? "bg-[var(--aws-navy)] text-white border-[var(--aws-navy)]"
               : "bg-white text-[var(--text-primary)] border-[var(--aws-border-strong)] hover:border-[var(--aws-navy)]",
           ].join(" ")}
-          title={c.value === "pending" ? "SOs with quantity still available to plan" : "SOs fully planned / dispatched — nothing pending"}
+          title={c.value === "pending" ? "SOs with quantity still available for a process order" : "SOs fully planned / dispatched — nothing pending"}
         >
           {c.count != null ? (
             <span

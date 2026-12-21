@@ -38,7 +38,11 @@ export interface RequisitionJobCard {
 export interface FloorRequisition {
   /** The requisition number: an 8-digit time-based id. Not in date order. */
   requisition_id: number;
-  job_card_id: number;
+  /** null while the request is for a process order whose job card is not made yet. */
+  job_card_id: number | null;
+  /** The process order line it was raised for (kept once it has a job card). */
+  plan_line_id?: number | null;
+  plan_id?: number | null;
   warehouse: string;
   floor: string;
   material_sku_name: string;
@@ -68,6 +72,13 @@ export interface FloorRequisition {
   cancelled_at: string | null;
   /** List responses only; null when the job card could not be read. */
   job_card?: RequisitionJobCard | null;
+  /** List responses only: what a request raised for a process order is for. */
+  process_order?: { plan_id: number; plan_line_id: number; fg_sku_name: string | null; customer_name: string | null } | null;
+  /** Issue responses only: what the issue did to Stock Take. */
+  stock_posting?: {
+    posted: boolean; reason?: string; message?: string;
+    txn_code?: string | null; place?: string; qty_kg?: number; balance_after_kg?: number; overdrawn?: boolean;
+  } | null;
   /** List responses only: store's latest Accept / Hold reply on WhatsApp, or null.
    *  Absent from a server without migration 112. Not a status. */
   store_response?: RequisitionStoreResponse | null;
@@ -92,6 +103,8 @@ export interface RequisitionQuery {
   warehouse?: string;
   floor?: string;
   jobCardId?: number;
+  /** The requests raised for these process orders' lines. */
+  planIds?: number[];
   search?: string;
   page?: number;
   pageSize?: number;
@@ -140,6 +153,7 @@ export async function listFloorRequisitions(
   if (q.warehouse) p.set("warehouse", q.warehouse);
   if (q.floor) p.set("floorName", q.floor);
   if (q.jobCardId != null) p.set("job_card_id", String(q.jobCardId));
+  for (const id of q.planIds ?? []) p.append("plan_id", String(id));
   if (q.search?.trim()) p.set("search", q.search.trim());
   p.set("page", String(q.page ?? 1));
   p.set("page_size", String(q.pageSize ?? 100));
@@ -178,8 +192,22 @@ export async function fetchFloorAvailability(
   return body.articles;
 }
 
-export async function raiseFloorRequisition(body: {
-  job_card_id: number;
+/** What a request is for, in words: its job card's number, or — before the job
+ *  card exists — its process order. */
+export function requisitionTargetLabel(r: FloorRequisition): string {
+  if (r.job_card_id != null) return r.job_card?.job_card_number ?? `#${r.job_card_id}`;
+  return r.plan_id != null ? `Process Order #${r.plan_id} (no job card yet)` : "Process order (no job card yet)";
+}
+
+/** Where that opens: the job card, else the process order. */
+export function requisitionTargetHref(r: FloorRequisition): string {
+  if (r.job_card_id != null) return `/modules/job-card/${r.job_card_id}`;
+  return r.plan_id != null ? `/modules/production/plan-list/${r.plan_id}` : "/modules/production/plan-list";
+}
+
+/** Raise a request for a job card, or — before its job card exists — for a
+ *  process order line (the "Before job cards" section). */
+export async function raiseFloorRequisition(body: ({ job_card_id: number } | { plan_line_id: number }) & {
   material_sku_name: string;
   requested_qty: number;
   note?: string;

@@ -19,6 +19,7 @@ import {
   linePayload,
   materialPatch,
   moveByKey,
+  numText,
   processPatch,
   stepDraft,
   stepPayload,
@@ -234,6 +235,12 @@ check("process loss 100 %", validate(okHeader, [okLine], [{ ...stepDraft(), proc
 check("second process's error names process 2", validate(okHeader, [okLine], [{ ...stepDraft(), process_name: "P" }, { ...stepDraft(), process_name: "Q", std_time_min: "-5" }]), "Process 2: std time must be at least 0.");
 check("GST rate 100 % overflows", validate({ ...okHeader, gst_rate: "100" }, [okLine], []), `GST rate must be at most ${PCT_MAX}.`);
 check("tolerance is a fraction", validate({ ...okHeader, allowed_balance_tolerance_pct: "2" }, [okLine], []), "Balance tolerance must be at most 1.");
+check("tolerance holds 8 decimals", validate({ ...okHeader, allowed_balance_tolerance_pct: "0.00000001" }, [okLine], []), null);
+check("tolerance 0.00001 is accepted", validate({ ...okHeader, allowed_balance_tolerance_pct: "0.00001" }, [okLine], []), null);
+check("tolerance 0 is an explicit exact balance", validate({ ...okHeader, allowed_balance_tolerance_pct: "0" }, [okLine], []), null);
+check("tolerance below the 8th decimal is refused", validate({ ...okHeader, allowed_balance_tolerance_pct: "0.000000001" }, [okLine], []), "Balance tolerance 0.000000001 rounds to 0 at 8 decimals — use at least 0.00000001, or 0 for an exact balance.");
+check("a tiny tolerance is shown in full, not as 1e-8", numText(0.00000001), "0.00000001");
+check("0.00001 is shown in full", numText(0.00001), "0.00001");
 check("shelf life must be whole days", validate({ ...okHeader, shelf_life_days: "90.5" }, [okLine], []), "Shelf life must be a whole number.");
 check("effective window order", validate({ ...okHeader, effective_from: "2026-05-01", effective_to: "2026-04-01" }, [okLine], []), "Effective-to cannot be before effective-from.");
 

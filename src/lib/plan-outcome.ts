@@ -25,7 +25,7 @@ export function approveSummary(result: unknown): string {
   const cards = n(r.job_card_count);
   const carded = n(r.articles_carded);
   const already = n(r.articles_already_carded);
-  const parts = ["Plan approved"];
+  const parts = ["Process order approved"];
   if (cards > 0) parts.push(`${plural(cards, "job card")} made for ${plural(carded, "article")}`);
   if (already > 0) {
     parts.push(cards > 0
@@ -41,7 +41,7 @@ export function approveSummary(result: unknown): string {
  *  anyone else it waits ("awaits_approval"). A merge reports per plan id. */
 export function planReleaseNote(release: unknown): string {
   const say = (outcome: unknown, plan?: string) => {
-    const which = plan ? `plan ${plan}` : "the plan";
+    const which = plan ? `process order ${plan}` : "the process order";
     if (outcome === "approved") return `every article is carded, so ${which} is now approved`;
     if (outcome === "awaits_approval") return `every article is carded; ${which} now waits for a planner to approve it`;
     return "";
@@ -60,7 +60,7 @@ export function retireSummary(result: unknown, verb: "cancelled" | "deleted"): s
   const cards = n(r.job_cards_cancelled);
   const released = asObj(r.released);
   const kg = n(released.kg);
-  const parts = [`Plan ${verb}`];
+  const parts = [`Process order ${verb}`];
   if (cards > 0) parts.push(`${plural(cards, "job card")} cancelled with it`);
   parts.push(kg > 0
     ? `${kg.toFixed(3)} kg is pending on the sales order again`

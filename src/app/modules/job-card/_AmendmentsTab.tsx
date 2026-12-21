@@ -60,7 +60,7 @@ const REQUEST_TYPE_OPTIONS: { value: string; label: string }[] = [
   { value: "permanent_bom_add",         label: "Permanent BOM — Add" },
   { value: "permanent_bom_remove",      label: "Permanent BOM — Remove" },
   { value: "permanent_bom_qty_change",  label: "Permanent BOM — Qty change" },
-  { value: "plan_delete",               label: "Plan delete" },
+  { value: "plan_delete",               label: "Process order delete" },
   { value: "stop_process",              label: "Stop process" },
   { value: "force_unlock",              label: "Force unlock" },
   { value: "uom_correction",            label: "UoM correction" },
@@ -180,7 +180,7 @@ export function AmendmentsTab({ jcId }: { jcId: number }) {
             Amendments
           </h3>
           <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-            Maker-checker proposals to modify BOM, plan, or JC state. Force unlock and
+            Maker-checker proposals to modify BOM, process order, or JC state. Force unlock and
             stop requests wait here for the production head.
           </p>
         </div>

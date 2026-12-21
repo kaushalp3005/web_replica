@@ -257,18 +257,18 @@ export default function PlanningPage() {
             descriptive subtitle drops to the second row only on desktop.
             Eyebrow chip + verbose subtitle removed to tighten the page
             entry; the breadcrumb already says "Modules / Production /
-            Planning". */}
+            Process Order". */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div className="flex items-baseline gap-3 min-w-0">
             <h1 className="text-[20px] leading-[24px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
-              Planning
+              Process Order
               <span
                 className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--text-success)]"
                 title="System health (not polling /health yet)"
               />
             </h1>
             <p className="hidden lg:inline text-[12px] text-[var(--text-muted)] truncate">
-              Open demand by entity · set deadlines · build plans.
+              Open demand by entity · set deadlines · build process orders.
             </p>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -298,8 +298,8 @@ export default function PlanningPage() {
               {pb.creatingPlan
                 ? "Creating…"
                 : pb.selectedIds.size > 0
-                  ? `Create Plan · ${pb.selectedIds.size}`
-                  : "Create Plan"}
+                  ? `Create Process Order · ${pb.selectedIds.size}`
+                  : "Create Process Order"}
             </button>
           </div>
         </div>
@@ -402,7 +402,7 @@ export default function PlanningPage() {
               {pb.selectedIds.size} article{pb.selectedIds.size === 1 ? "" : "s"} selected
             </div>
             <div className="text-[11px] text-[var(--text-muted)] truncate">
-              {entity ? `Entity: ${entity.toUpperCase()}` : "Pick an entity to plan"}
+              {entity ? `Entity: ${entity.toUpperCase()}` : "Pick an entity to create a process order"}
             </div>
           </div>
           <button
@@ -414,7 +414,7 @@ export default function PlanningPage() {
               <line x1="12" y1="5" x2="12" y2="19" />
               <line x1="5" y1="12" x2="19" y2="12" />
             </svg>
-            {pb.creatingPlan ? "Creating…" : "Create Plan"}
+            {pb.creatingPlan ? "Creating…" : "Create Process Order"}
           </button>
         </div>
       ) : null}
@@ -474,7 +474,7 @@ function PageHeader({ initial, router }: { initial: string; router: ReturnType<t
         <span>/</span>
         <button onClick={() => router.push("/modules/production")} className="hover:underline">Production</button>
         <span>/</span>
-        <span className="text-white">Planning</span>
+        <span className="text-white">Process Order</span>
       </nav>
       <div className="flex-1" />
       <button
@@ -1016,7 +1016,7 @@ function MobileDataCard({
             <StatusPill status={row.status} />
             {row.is_planned ? (
               <span className="text-[10px] font-semibold text-[#1d8102] bg-[#eaf6ed] border border-[#b6dbb1] rounded-sm px-1.5 py-0.5">
-                In Plan
+                In Process Order
               </span>
             ) : null}
           </div>
@@ -1191,7 +1191,7 @@ function DataRowBlock({
         <td className="px-2.5 py-1.5">
           {row.is_planned ? (
             <span className="text-[10px] font-semibold text-[#1d8102] bg-[#eaf6ed] border border-[#b6dbb1] rounded-sm px-1.5 py-0.5">
-              In Plan
+              In Process Order
             </span>
           ) : null}
         </td>
@@ -1356,7 +1356,7 @@ function DetailPanel({ fulfillmentId }: { fulfillmentId: number }) {
           <KV label="FY"              value={f.financial_year} mono />
           <KV label="Status"          value={f.order_status} />
           <KV label="Deadline"        value={f.delivery_deadline ? fmtDeadline(f.delivery_deadline) : "—"} />
-          <KV label="In plan"         value={f.is_planned ? `#${f.plan_line_id ?? "?"}` : "No"} />
+          <KV label="In process order"         value={f.is_planned ? `#${f.plan_line_id ?? "?"}` : "No"} />
         </dl>
       </DetailSection>
       <DetailSection title="Quantities" className="mt-3">

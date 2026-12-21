@@ -43,6 +43,7 @@ import {
 } from "@/lib/floor-requisition-form";
 import {
   articleKey, fetchFloorAvailability, listFloorRequisitions, RequisitionApiError,
+  requisitionTargetHref, requisitionTargetLabel,
   type FloorRequisition, type FloorRequisitionPage, type StockPlace,
 } from "@/lib/floor-requisitions";
 import { useHasPermission, useMe, useRequireAuth, useRequireModuleAccess } from "@/lib/user";
@@ -180,9 +181,15 @@ function JobCardCell({ r }: { r: FloorRequisition }) {
   const lineage = jc ? [jc.batch_number, jc.process_name, jc.stage ? words(jc.stage) : ""].filter(Boolean).join(" · ") : "";
   return (
     <>
-      <Link href={`/modules/job-card/${r.job_card_id}`} className="font-mono text-[var(--aws-link)] underline whitespace-nowrap">
-        {jc?.job_card_number ?? `#${r.job_card_id}`}
+      <Link href={requisitionTargetHref(r)} className="font-mono text-[var(--aws-link)] underline whitespace-nowrap">
+        {requisitionTargetLabel(r)}
       </Link>
+      {!jc && r.process_order ? (
+        <>
+          <span className="block text-[var(--text-primary)] break-words">{r.process_order.fg_sku_name}</span>
+          {r.process_order.customer_name ? <span className={SUB}>{r.process_order.customer_name}</span> : null}
+        </>
+      ) : null}
       {jc ? (
         <>
           <span className="block text-[var(--text-primary)] break-words">{jc.fg_sku_name}</span>
