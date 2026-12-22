@@ -148,10 +148,11 @@ export function CreateJobCardModal({
   // Unified process list. The LAST row is the terminal Final-FG (packaging)
   // stage; rows above it are WIP/SFG producers. All rows are mergeable, so a
   // WIP process can be merged with packing into e.g. "Sorting + Packing".
-  // Seed = one blank WIP + one blank Packaging terminal.
+  // Seed = one blank row. Every row becomes a job card, so none is put there
+  // for the person: a "Packaging" row used to be, and went out as a job card
+  // nobody had picked.
   const [wipSteps, setWipSteps] = useState<WipStep[]>(() => [
     { uid: newRowUid(), process: "", floor: "", sfgOutput: "" },
-    { uid: newRowUid(), process: "Packaging", floor: "", sfgOutput: "" },
   ]);
 
   // BOM of the selected article — drives the read-only per-step RM/PM view.
@@ -340,13 +341,15 @@ export function CreateJobCardModal({
           // Prefill the WIP chain + packaging floor from the config (the existing
           // chain's route when carded, else the plan's snapshot route). Each new
           // chain gets its own steps (jobCardId null).
-          if (cfg.wip_steps && cfg.wip_steps.length) {
+          // A one-step route comes back with no WIP steps and the step itself
+          // as the terminal (pkg_process): still a route to prefill.
+          if ((cfg.wip_steps && cfg.wip_steps.length) || cfg.pkg_process) {
             // Every card of a new chain is new: its floors in the declared
             // spelling, blank where the factory's list doesn't hold one. SFGs
             // as the existing chain has them (none on a plan route); the
             // standard one goes on the last process only.
             setWipSteps(seedStandardSfg([
-              ...cfg.wip_steps.map((s) => ({
+              ...(cfg.wip_steps ?? []).map((s) => ({
                 uid: newRowUid(),
                 process: s.process ?? "",
                 floor: prefillFloor(warehouse, s.floor),
@@ -354,8 +357,9 @@ export function CreateJobCardModal({
                 jobCardId: null,
                 started: false,
               })),
-              // Terminal Final-FG (packaging) row — always last.
-              { uid: newRowUid(), process: cfg.pkg_process ?? "Packaging", floor: prefillFloor(warehouse, cfg.pkg_floor), sfgOutput: "", jobCardId: null, started: false },
+              // The route's last step: the card that makes the finished good.
+              // Blank (for the person to pick) if the route did not name one.
+              { uid: newRowUid(), process: cfg.pkg_process ?? "", floor: prefillFloor(warehouse, cfg.pkg_floor), sfgOutput: "", jobCardId: null, started: false },
             ], canon));
           } else {
             // Fresh chain, no plan steps: the standard SFG on its last process.

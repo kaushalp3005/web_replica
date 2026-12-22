@@ -73,11 +73,11 @@ check("unknown or repeated id is new", planStepChanges(ordered, [
   { process: "X", floor: "", stepId: 99 },
 ]), { deletes: [12], patches: [], adds: [1, 2], reorder: false });
 
-// Create Job Card reads a one-step route as that process then Packaging on the
-// same floor; the picker shows a one-step route the same way.
-check("one step gets packaging after it",
+// Create Job Card reads the route as it is: one job card per step picked. A
+// one-step route is one job card; no "Packaging" is added after it.
+check("one step stays one step",
       jobCardRoute([{ process: "Sorting", floor: "Sorting Area", stepId: 5 }]),
-      [{ process: "Sorting", floor: "Sorting Area", stepId: 5 }, { process: "Packaging", floor: "Sorting Area" }]);
+      [{ process: "Sorting", floor: "Sorting Area", stepId: 5 }]);
 check("two or more steps unchanged", jobCardRoute(rowsFromSteps(ordered)), rowsFromSteps(ordered));
 check("no steps unchanged", jobCardRoute([]), []);
 

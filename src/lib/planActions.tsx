@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from "react";
 import { friendlyApiError } from "@/lib/apiErrors";
-import { COMMON_SFG_PROCESSES, isCommonSfgProcess } from "@/lib/processCatalog";
+import { COMMON_SFG_PROCESSES, isCommonSfgProcess, isPmBearingStage } from "@/lib/processCatalog";
 import { planReleaseNote } from "@/lib/plan-outcome";
 import {
   type PlanRow,
@@ -231,24 +231,42 @@ export function MergeProcessModal({ planIds, onClose, onDone, by = "rm" }: {
     // Pre-fill the shared process from the products' actual planned steps
     // (drop packaging — that stays per-product). Seed from the first member;
     // they share RM + floor so their process is the same. Fall back to blank.
+    //
+    // A PACKING step is any step that packs (lib/processCatalog isPmBearingStage:
+    // "Packaging", "Sorting + Packing", "Flow Wrap" ...), not only one whose
+    // stage is exactly "packaging". "Sorting + Packing" used to be taken for a
+    // shared process, so the run got it as a shared card AND an extra "Packaging"
+    // card per product. The shared steps stop at the first packing step; that
+    // step is each product's own packing card (below).
+    const packs = (s: { process_name: string | null; stage: string | null }) =>
+      isPmBearingStage(s.process_name, s.stage);
     const first = g.members[0]?.steps ?? [];
-    const wip = first.filter((s) => (s.stage || "").toLowerCase() !== "packaging");
-    const seed = wip.length ? wip : first.slice(0, Math.max(0, first.length - 1));
+    const firstPack = first.findIndex(packs);
+    const wip = firstPack < 0 ? first : first.slice(0, firstPack);
+    const seed = wip.length ? wip : first.slice(0, Math.max(0, first.length - 1)).filter((s) => !packs(s));
     setProcSteps(seed.length
       ? seed.map((s) => ({ process: s.process_name || "", floor: seedFloor(s.floor || g.key.floor) }))
       : [{ process: "", floor: seedFloor(g.key.floor) }]);
     // The products' own SFG when they agree (the server's suggested_sfg), else
     // blank: the merge then uses the first product's routed SFG.
     setSharedSfg(g.suggested_sfg ?? "");
-    setMembers(g.members.map((m) => ({
-      plan_line_id: m.plan_line_id,
-      fg_sku_name: m.fg_sku_name,
-      planned_qty_kg: m.planned_qty_kg,
-      planned_qty_units: m.planned_qty_units,
-      qty_kg: m.planned_qty_kg != null ? String(m.planned_qty_kg) : "",
-      pkg_floor: seedFloor(g.key.floor),
-      pkg_process: "Packaging",
-    })));
+    setMembers(g.members.map((m) => {
+      // The product's own packing step, as planned: its name and floor are its
+      // packing card's ("Sorting + Packing" on Mezzanine), so no second
+      // "Packaging" card is added after it. "Packaging" only when it has none.
+      const own = (m.steps ?? []).find(packs);
+      return {
+        plan_line_id: m.plan_line_id,
+        fg_sku_name: m.fg_sku_name,
+        planned_qty_kg: m.planned_qty_kg,
+        planned_qty_units: m.planned_qty_units,
+        qty_kg: m.planned_qty_kg != null ? String(m.planned_qty_kg) : "",
+        pkg_floor: seedFloor(own?.floor || g.key.floor),
+        // Blank when the product has no packing step of its own: the person
+        // names its card, nothing is filled in for them.
+        pkg_process: own?.process_name?.trim() || "",
+      };
+    }));
   }
 
   // Floors come from the group's factory: a picker over its declared floors
@@ -266,8 +284,11 @@ export function MergeProcessModal({ planIds, onClose, onDone, by = "rm" }: {
     : null;
 
   const mergedQty = members.reduce((s, m) => s + (Number(m.qty_kg) || 0), 0);
-  const procOk = procSteps.length >= 1 && procSteps.every((s) => s.process.trim() && s.floor.trim());
-  const membersOk = members.length >= 2 && members.every((m) => m.pkg_floor.trim() && Number(m.qty_kg) > 0);
+  // A packing step cannot be shared: packing is each product's own card.
+  const packingShared = procSteps.find((s) => isPmBearingStage(s.process))?.process.trim() ?? null;
+  const procOk = procSteps.length >= 1 && procSteps.every((s) => s.process.trim() && s.floor.trim()) && !packingShared;
+  const membersOk = members.length >= 2
+    && members.every((m) => m.pkg_floor.trim() && m.pkg_process.trim() && Number(m.qty_kg) > 0);
 
   async function submit() {
     if (!group) return;
@@ -287,7 +308,7 @@ export function MergeProcessModal({ planIds, onClose, onDone, by = "rm" }: {
         per_member: members.map((m) => ({
           plan_line_id: m.plan_line_id,
           pkg_floor: m.pkg_floor.trim(),
-          pkg_process: m.pkg_process.trim() || "Packaging",
+          pkg_process: m.pkg_process.trim(),
           qty_kg: Number(m.qty_kg),
           qty_units: memberPieces(m.planned_qty_units, m.planned_qty_kg, Number(m.qty_kg)),
         })),
@@ -443,6 +464,12 @@ export function MergeProcessModal({ planIds, onClose, onDone, by = "rm" }: {
                 <button type="button" className="mt-2 text-[11px] text-[var(--aws-link)] hover:underline"
                   onClick={() => setProcSteps((ps) => [...ps, { process: "", floor: prefillFloor(mergeWh, group.key.floor, rebuilt) }])}>+ Add process step</button>
                 {floorNote ? <p className="mt-1 text-[10px] text-[var(--text-muted)]">{floorNote}</p> : null}
+                {packingShared ? (
+                  <p className="mt-1 text-[11px] text-[var(--aws-error)]">
+                    {packingShared} is a packing step. Packing is done on each product&apos;s own job card, so take it out of
+                    the shared steps: it is set as the packing process on the next screen.
+                  </p>
+                ) : null}
               </div>
               {!commonSfg ? (
                 <p className="rounded border border-[var(--aws-border)] bg-[var(--surface-subtle)] px-2.5 py-2 text-[11px] text-[var(--text-secondary)]">
@@ -468,7 +495,10 @@ export function MergeProcessModal({ planIds, onClose, onDone, by = "rm" }: {
           {/* STEP 3 — per-product packaging review */}
           {step === 3 && group ? (
             <div className="space-y-3">
-              <div className="text-[11px] text-[var(--text-muted)]">Each product keeps its own packaging card. Confirm qty + packaging floor per product.</div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                Each product gets one job card of its own after the shared steps, for the process named here. No other
+                job card is added. Where it is blank, the product has no packing step of its own: name its process.
+              </div>
               <div className="grid grid-cols-[1fr_84px_56px_1fr_1fr] gap-2 text-[10px] uppercase tracking-wide font-semibold text-[var(--text-muted)] px-1">
                 <span>Product</span><span className="text-right">Qty (kg)</span><span className="text-right">Pcs</span><span>Pkg floor</span><span>Pkg process</span>
               </div>
@@ -486,7 +516,7 @@ export function MergeProcessModal({ planIds, onClose, onDone, by = "rm" }: {
                   <FloorPicker value={m.pkg_floor} choices={floorOptions} freeText={freeTextFloors}
                     className={`min-w-0 ${MERGE_INP}`}
                     onChange={(pkg_floor) => setMembers((ms) => ms.map((x, j) => j === i ? { ...x, pkg_floor } : x))} />
-                  <input value={m.pkg_process} className={MERGE_INP}
+                  <input value={m.pkg_process} placeholder="Process for this product" className={MERGE_INP}
                     onChange={(e) => setMembers((ms) => ms.map((x, j) => j === i ? { ...x, pkg_process: e.target.value } : x))} />
                 </div>
                 );

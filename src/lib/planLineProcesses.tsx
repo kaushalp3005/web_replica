@@ -22,8 +22,8 @@ import {
 } from "@/lib/plans";
 
 // A line with no saved route starts like the job-card wizard: one process to
-// pick, then packaging.
-const BLANK_ROUTE: StepRow[] = [{ process: "", floor: "" }, { process: "Packaging", floor: "" }];
+// pick. More are added by the person; none is added for them.
+const BLANK_ROUTE: StepRow[] = [{ process: "", floor: "" }];
 
 /** Remount key for a line's route: changes whenever the saved steps or the
  *  line's job cards do, so a reload after saving starts the picker afresh. */
@@ -69,9 +69,8 @@ export function PlanLineProcesses({ line, warehouse, entity, editable, onSaved, 
   }, [lineId]);
 
   const scope = useUserScope();
-  // What the plan holds now, and where the picker starts: the route as Create
-  // Job Card reads it (a lone step gets Packaging after it), or the blank
-  // starter route when nothing is saved.
+  // What the plan holds now, and where the picker starts: the saved route as it
+  // is, or the blank starter route when nothing is saved.
   const [saved] = useState<StepRow[]>(() => rowsFromSteps(line.steps));
   const [start] = useState<StepRow[]>(() => (saved.length ? jobCardRoute(saved) : BLANK_ROUTE));
   const [rows, setRows] = useState<StepRow[]>(start);
@@ -258,11 +257,9 @@ export function PlanLineProcesses({ line, warehouse, entity, editable, onSaved, 
           sfgReadOnly
         />
       </fieldset>
-      {saved.length === 1 ? (
-        <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-          This process order line has one saved process; Create Job Card adds Packaging after it, as shown. Save to keep it on the process order.
-        </p>
-      ) : null}
+      <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+        One job card is made for each process listed here, and for nothing else.
+      </p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <span className="text-[11px] text-[var(--text-muted)]">
           {floorsSet}/{rows.length} floors set{floorsSet < rows.length ? " · every process needs a floor for its job card" : ""}

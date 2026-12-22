@@ -30,12 +30,12 @@ export function rowsFromSteps(steps: SavedStep[] | null | undefined): StepRow[] 
     }));
 }
 
-/** The route as Create Job Card will read it: a one-step route becomes that
- *  process then Packaging on the same floor (job_card_v2.get_line_job_card_config);
- *  two or more steps are read as they are, the last being packaging. */
+/** The route as Create Job Card will read it: exactly the steps picked, one job
+ *  card each, the last being the card that makes the finished good. A one-step
+ *  route is one job card (job_card_v2.get_line_job_card_config); nothing is
+ *  added after it. (It used to gain a "Packaging" card nobody had picked.) */
 export function jobCardRoute(rows: StepRow[]): StepRow[] {
-  if (rows.length !== 1) return rows;
-  return [rows[0], { process: "Packaging", floor: rows[0].floor }];
+  return rows;
 }
 
 export type StepPatch = { stepId: number; process_name?: string; floor?: string | null };
