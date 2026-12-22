@@ -390,6 +390,8 @@ export const FLOORS_BY_WAREHOUSE: Record<string, string[]> = {
   // (stock_take/floors.py) keys it: the grant code "CFPL Jaipur" upper-cased, with
   // '-' dropped. floorsAvailable() looks codes up the same way.
   "CFPL JAIPUR": ["Production"],
+  // Added 2026-12-22: Packing Material, a warehouse of its own for PM, one floor.
+  "PACKING MATERIAL": ["PM Store"],
 };
 
 /** A warehouse code as FLOORS_BY_WAREHOUSE keys it: upper case, '-' dropped
