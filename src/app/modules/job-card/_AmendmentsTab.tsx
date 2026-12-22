@@ -446,8 +446,12 @@ function ProposeAmendmentModal({
   // Filter the dropdown to request types this user is permitted to make.
   // Admins see everything; otherwise the union of their roles × maker
   // matrix. Keeps the dropdown sane and the server's role-gate happy.
+  // "Unbalanced close override" is not offered any more: since 21 Dec 2026 a
+  // job card closes whether or not its figures tally, so there is nothing left
+  // to override. It stays in REQUEST_TYPE_OPTIONS so old requests keep their name.
   const visibleTypes = useMemo(() => {
-    return REQUEST_TYPE_OPTIONS.filter((opt) => mayPropose(opt.value, myRoles, isAdmin));
+    return REQUEST_TYPE_OPTIONS.filter((opt) =>
+      opt.value !== "unbalanced_close_override" && mayPropose(opt.value, myRoles, isAdmin));
   }, [isAdmin, myRoles]);
 
   const [requestType, setRequestType] = useState<string>(visibleTypes[0]?.value ?? "");

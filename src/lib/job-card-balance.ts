@@ -2,9 +2,11 @@
 // (backend jc_accounting_v2.save_accounting): a batch balances when
 // |difference| / input <= the BOM's tolerance (a fraction, 0.001 = 0.1 %),
 // with the difference rounded to grams; with no input, when |difference| is
-// 0.05 kg or less. Closing a batch and completing the job card are both judged
-// by the server on this rule, so the screen must not say "balanced" on any
-// other. Pure, so it is tested without a browser (job-card-balance.test.ts).
+// 0.05 kg or less. Since 21 Dec 2026 the rule stops nothing — a batch closes
+// and a job card completes whether or not it balances. The server still works
+// it out and stores the verdict, and the screen colours the Accounting Summary
+// by the same rule, so the two never disagree on what "balanced" means.
+// Pure, so it is tested without a browser (job-card-balance.test.ts).
 
 /** The server's allowance when there is no input to take a share of. */
 export const NO_INPUT_ALLOWANCE_KG = 0.05;

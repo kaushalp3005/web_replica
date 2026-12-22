@@ -27,17 +27,16 @@ import {
 } from "./outputAccounting";
 import { useParams, useRouter } from "next/navigation";
 import { apiFetch, readApiErrorMessage } from "@/lib/auth";
-import { useHasPermission, useHasRole, useIsAdmin, useMe, useRequireAuth, useUserInitial } from "@/lib/user";
+import { useHasPermission, useIsAdmin, useMe, useRequireAuth, useUserInitial } from "@/lib/user";
 import { WEIGHT_SAMPLE_COUNT } from "@/lib/constants";
-import { allowedDifferenceKg, isWithinBalance, toleranceFraction } from "@/lib/job-card-balance";
-import { cleanReason, completeAnywayPrompt, MIN_REASON_LEN, readOverrideOffer } from "@/lib/job-card-override";
+import { isWithinBalance, toleranceFraction } from "@/lib/job-card-balance";
 import { REFRESH_RETRY_MS, refreshFailureView } from "@/lib/job-card-refresh";
 import { unsavedPrompt } from "@/lib/job-card-unsaved";
 import { distributeSummary, sentOnNote } from "@/lib/job-card-handoff";
 import { closeConfirmMessage, completedCardPlan, dispatchPrefill, kgText, readDispatchQty } from "@/lib/job-card-send-on";
 import { cancelBatchConfirm, cancelBatchOffered, openBatchConfirm, openBatchOffered } from "@/lib/job-card-batch";
 import { lifecycleHint, refusalCode, savedButOpenNote, upstreamCard, waitingText } from "@/lib/job-card-guidance";
-import { boxedFg, calculatedConsumption, followsCalculation, qtyText, type BatchBoxes } from "@/lib/job-card-calculated";
+import { boxedFg, calculatedConsumption, calculatedLoss, followsCalculation, lossLabel, qtyText, type BatchBoxes } from "@/lib/job-card-calculated";
 import { classifyProcess, classifySteps, isPmBearingStage, STAGE_CREATE_WIP } from "@/lib/processCatalog";
 import { friendlyApiError } from "@/lib/apiErrors";
 import { tickedFrom, tickNote, type Tick } from "@/lib/job-card-wip-checklist";
@@ -525,9 +524,10 @@ function computeBatchSummary(
   // Batch-row stored fields (canonical snapshot for closed batches;
   // null for open batches → treated as 0).
   const fgOutKg = _num(batch.fg_actual_kg) || _num(batch.produced_qty_kg);
-  const rawProcessLoss = _num(batch.process_loss_kg);
-  const lossKg = rawProcessLoss + wastageTotal;
-  const egaKg = _num(batch.extra_give_away_qty);
+  // Process loss as saved, with wastage rolled in and — since 2026-12-21 — the
+  // giveaway too: the two are one figure now (lib/job-card-calculated). A batch
+  // saved before that still carries its giveaway apart, so it is added here.
+  const lossKg = _num(batch.process_loss_kg) + wastageTotal + _num(batch.extra_give_away_qty);
   // Per-batch input claim → falls back to summed consumption when the
   // operator opened the batch without entering an input qty.
   const claimedInput = _num(batch.input_qty_kg);
@@ -535,8 +535,7 @@ function computeBatchSummary(
   const inputBasis: SummaryCardData["inputBasis"] =
     claimedInput > 0 ? "indent" : rmConsumedKg > 0 ? "consumption" : "none";
   // Conservation identity + balance check
-  const totalAccounted =
-    fgOutKg + rawProcessLoss + balTotal + offgradeTotal + ctrlSample + wastageTotal + egaKg;
+  const totalAccounted = fgOutKg + lossKg + balTotal + offgradeTotal + ctrlSample;
   const balanceDiffSrv = batch.balance_difference_qty;
   const balanceDiffComputed = totalInput > 0 ? totalInput - totalAccounted : null;
   // Prefer server-stored value (set on close), compute live for open.
@@ -546,8 +545,8 @@ function computeBatchSummary(
   const balanceDiffPct = balanceDiff != null && totalInput > 0
     ? Math.abs(balanceDiff / totalInput) * 100
     : null;
-  // The server's rule and the BOM's tolerance — not a screen-only 50 g / 0.10 %
-  // (that said "balanced" on small batches the server then refused).
+  // The server's verdict and the BOM's tolerance. It decides the colour only:
+  // a mismatch no longer stops a batch or a job card (2026-12-21).
   const tolFrac = toleranceFraction(detail.accounting?.allowed_balance_tolerance_pct);
   const isBalanced = batch.is_balanced != null
     ? batch.is_balanced
@@ -558,22 +557,18 @@ function computeBatchSummary(
   return {
     rmConsumedKg,
     fgOutKg,
-    egaKg,
     additivesKg,
     lossKg,
     balTotal,
     offgradeTotal,
     ctrlSample,
     processLossPct: pct(lossKg),
-    egaLossPct: denom > 0 && egaKg > 0 ? (egaKg / denom) * 100 : null,
-    invisibleLossPct: denom > 0 ? ((lossKg + egaKg) / denom) * 100 : null,
-    totalLossPct: denom > 0 ? ((lossKg + egaKg + offgradeTotal) / denom) * 100 : null,
+    totalLossPct: pct(lossKg + offgradeTotal),
     offgradePct: pct(offgradeTotal),
     balanceDiff,
     balanceDiffPct,
     isBalanced,
     tolerancePct: tolFrac * 100,
-    allowedKg: balanceDiff != null ? allowedDifferenceKg(totalInput, tolFrac) : null,
     inputBasis,
   };
 }
@@ -1437,10 +1432,9 @@ function ActionBar({ detail, onReload, reloading = false, onOpenTab }: {
     if (refused !== undefined) opts.onRefused?.(refused);
   }
 
-  // COMPLETE — like callAction, except that when the job card doesn't balance
-  // and the server says this user may complete it anyway (admins and floor
-  // managers: override_available), it asks for the reason and tries once more
-  // with it. The server records the reason as a remark on the card.
+  // COMPLETE. A job card completes whether or not its accounting tallies
+  // (decided 2026-12-21): the server no longer refuses a mismatch, so there is
+  // no reason to ask for. Accounting shows a mismatch in colour instead.
   async function completeJobCard() {
     if (!window.confirm(
       "Complete Production\n\nMark this job card as completed? End time will be recorded, "
@@ -1448,30 +1442,14 @@ function ActionBar({ detail, onReload, reloading = false, onOpenTab }: {
     const path = `/api/v1/production/job-cards-v2/${detail.job_card_id}/complete`;
     setBusy(true);
     try {
-      let res = await apiFetch(path, { method: "PUT" });
-      let okMessage = "Production completed.";
-      if (!res.ok) {
-        const offer = readOverrideOffer(await res.clone().json().catch(() => null));
-        if (offer.code === "unbalanced" && offer.overrideAvailable) {
-          let reason: string | null = null;
-          while (reason == null) {
-            const typed = window.prompt(
-              completeAnywayPrompt(offer.message ?? "This job card doesn't balance."), "");
-            if (typed == null) { onReload(); return; }   // cancelled: nothing changed
-            reason = cleanReason(typed);
-            if (reason == null) window.alert(`Please type a reason of at least ${MIN_REASON_LEN} characters.`);
-          }
-          res = await apiFetch(path, { method: "PUT", body: JSON.stringify({ override_reason: reason }) });
-          okMessage = "Production completed. The reason is recorded in Remarks.";
-        }
-      }
+      const res = await apiFetch(path, { method: "PUT" });
       if (!res.ok) {
         const msg = await readApiErrorMessage(res, `HTTP ${res.status}`);
         onReload();
         throw new Error(msg);
       }
       // What completing sent on to the next stage (sent_on), if anything.
-      window.alert(okMessage + sentOnNote(await res.json().catch(() => null)));
+      window.alert("Production completed." + sentOnNote(await res.json().catch(() => null)));
       onReload();
     } catch (e) {
       window.alert(friendlyJobCardError(e));
@@ -1497,9 +1475,10 @@ function ActionBar({ detail, onReload, reloading = false, onOpenTab }: {
         onReload();
         return;
       }
-      const refusal = readOverrideOffer(await res.clone().json().catch(() => null));
-      if (refusal.code === "no_open_packaging" && canClose) {
-        if (window.confirm(`${refusal.message ?? "Nothing more can be sent on."}\n\nClose this job card now? The remaining output stays recorded on it.`)) {
+      const refusal = (await res.clone().json().catch(() => null)) as { message?: unknown } | null;
+      if (refusalCode(refusal) === "no_open_packaging" && canClose) {
+        const why = typeof refusal?.message === "string" ? refusal.message : "Nothing more can be sent on.";
+        if (window.confirm(`${why}\n\nClose this job card now? The remaining output stays recorded on it.`)) {
           const closed = await apiFetch(`${base}/close`, { method: "PUT" });
           if (!closed.ok) throw new Error(await readApiErrorMessage(closed, `HTTP ${closed.status}`));
           window.alert("Job card closed.");
@@ -1706,15 +1685,25 @@ function batchLabel(b: { batch_label?: string | null; batch_id: number }): strin
   return b.batch_label?.trim() || String(b.batch_id);
 }
 
-function BatchBand({ detail, onReload }: { detail: JobCardDetail; onReload: () => void }) {
+// A batch's loss as one figure: its process loss plus the giveaway a batch
+// closed before 21 Dec 2026 stored apart. Null when neither was saved.
+function batchLossKg(b: BatchRow): number | null {
+  return b.process_loss_kg == null && b.extra_give_away_qty == null
+    ? null
+    : num(String(b.process_loss_kg ?? 0)) + num(String(b.extra_give_away_qty ?? 0));
+}
+
+function BatchBand({ detail, onReload, packing }:
+                   { detail: JobCardDetail; onReload: () => void;
+                     /** A packing stage: the loss column is loss and giveaway together. */
+                     packing: boolean }) {
   const [batches, setBatches] = useState<BatchRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [openingNotes, setOpeningNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
-
-  // EGA is a PM capability, so it uses the canonical PM predicate.
+  const lossTitle = lossLabel(packing);
 
   // W3-MED-6 — AbortController per call so a remount or rapid JC switch
   // doesn't leave a stale request racing the current one.  The current
@@ -1759,13 +1748,13 @@ function BatchBand({ detail, onReload }: { detail: JobCardDetail; onReload: () =
 
   // Column totals for the batchwise table footer.
   const batchTotals = useMemo(() => {
-    let produced = 0, rm = 0, ega = 0;
+    let produced = 0, rm = 0, loss = 0;
     for (const p of batches) {
       produced += num(String(p.produced_qty_kg ?? ""));
       rm += num(String(p.rm_consumed_kg ?? ""));
-      ega += num(String(p.extra_give_away_qty ?? ""));
+      loss += batchLossKg(p) ?? 0;
     }
-    return { produced, rm, ega };
+    return { produced, rm, loss };
   }, [batches]);
 
   // Batchwise Output lines — derived ONCE and rendered twice below (table at
@@ -1878,7 +1867,7 @@ function BatchBand({ detail, onReload }: { detail: JobCardDetail; onReload: () =
         </div>
       ) : null}
 
-      {/* Batchwise Output — detailed per-batch produced / RM / EGA + total. */}
+      {/* Batchwise Output — detailed per-batch produced / RM / loss + total. */}
       {batches.length > 0 ? (
         <div className="mt-3">
           <div className="text-[10px] uppercase tracking-wide font-semibold text-[var(--text-muted)] mb-1">
@@ -1888,7 +1877,7 @@ function BatchBand({ detail, onReload }: { detail: JobCardDetail; onReload: () =
               the table. Below md it becomes cards: this table had no scroll
               container of its own, so a long free-text batch name was clipped
               by the Panel and simply unreadable rather than scrollable. The
-              RM / EGA columns were `hidden sm:table-cell`; with the table
+              RM / loss columns were `hidden sm:table-cell`; with the table
               itself gone below md they always show, which is what sm:
               already did from md up. */}
           <div className="hidden md:block overflow-x-auto">
@@ -1899,7 +1888,7 @@ function BatchBand({ detail, onReload }: { detail: JobCardDetail; onReload: () =
                   <th className="px-2 py-1 text-left text-[10px] font-bold uppercase tracking-wide text-[var(--text-secondary)]">Date</th>
                   <th className="px-2 py-1 text-right text-[10px] font-bold uppercase tracking-wide text-[var(--text-secondary)]">Produced (kg)</th>
                   <th className="px-2 py-1 text-right text-[10px] font-bold uppercase tracking-wide text-[var(--text-secondary)]">RM (kg)</th>
-                  <th className="px-2 py-1 text-right text-[10px] font-bold uppercase tracking-wide text-[var(--text-secondary)]">EGA</th>
+                  <th className="px-2 py-1 text-right text-[10px] font-bold uppercase tracking-wide text-[var(--text-secondary)]">{lossTitle} (kg)</th>
                 </tr>
               </thead>
               <tbody>
@@ -1924,7 +1913,7 @@ function BatchBand({ detail, onReload }: { detail: JobCardDetail; onReload: () =
                     </td>
                     <td className="px-2 py-1 text-right font-mono">{fmtNum(r.p.produced_qty_kg)}</td>
                     <td className="px-2 py-1 text-right font-mono">{fmtNum(r.p.rm_consumed_kg)}</td>
-                    <td className="px-2 py-1 text-right font-mono">{fmtNum(r.p.extra_give_away_qty)}</td>
+                    <td className="px-2 py-1 text-right font-mono">{fmtNum(batchLossKg(r.p))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1933,7 +1922,7 @@ function BatchBand({ detail, onReload }: { detail: JobCardDetail; onReload: () =
                   <td className="px-2 py-1" colSpan={2}>Total</td>
                   <td className="px-2 py-1 text-right font-mono">{fmtNum(batchTotals.produced)}</td>
                   <td className="px-2 py-1 text-right font-mono">{fmtNum(batchTotals.rm)}</td>
-                  <td className="px-2 py-1 text-right font-mono">{fmtNum(batchTotals.ega)}</td>
+                  <td className="px-2 py-1 text-right font-mono">{fmtNum(batchTotals.loss)}</td>
                 </tr>
               </tfoot>
             </table>
@@ -1975,8 +1964,8 @@ function BatchBand({ detail, onReload }: { detail: JobCardDetail; onReload: () =
                     <dd className="font-mono">{fmtNum(r.p.rm_consumed_kg)}</dd>
                   </div>
                   <div>
-                    <dt className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">EGA</dt>
-                    <dd className="font-mono">{fmtNum(r.p.extra_give_away_qty)}</dd>
+                    <dt className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">{lossTitle} (kg)</dt>
+                    <dd className="font-mono">{fmtNum(batchLossKg(r.p))}</dd>
                   </div>
                 </dl>
               </li>
@@ -1992,8 +1981,8 @@ function BatchBand({ detail, onReload }: { detail: JobCardDetail; onReload: () =
               <dd className="font-mono">{fmtNum(batchTotals.rm)}</dd>
             </div>
             <div>
-              <dt className="text-[10px] uppercase tracking-wide font-semibold text-[var(--text-muted)]">Total EGA</dt>
-              <dd className="font-mono">{fmtNum(batchTotals.ega)}</dd>
+              <dt className="text-[10px] uppercase tracking-wide font-semibold text-[var(--text-muted)]">Total {lossTitle} (kg)</dt>
+              <dd className="font-mono">{fmtNum(batchTotals.loss)}</dd>
             </div>
           </dl>
         </div>
@@ -2680,7 +2669,8 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
   // consumer scan-in flow.
   const canScan = useHasPermission("production", "job_cards", "material_scan", "scan");
   // Offering the "Mark job card completed" button below. The server enforces it
-  // (and its own open-shift / open-batch / unbalanced gates) either way.
+  // (and its own open-shift / open-batch gates) either way. Figures that don't
+  // tally are not one of them any more (21 Dec 2026).
   const canComplete = useHasPermission("production", "job_cards", "overview", "complete");
 
   const [boxes, setBoxes] = useState<SfgBoxRow[]>([]);
@@ -2827,8 +2817,8 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
   // "Nothing left to box" — the last step of this job card's flow. Printing the
   // labels is where the operator finds out; this is where they're told, and
   // offered the button. Nothing completes on its own: the button calls PUT
-  // …/complete, which keeps every refusal it already has (open shift, open
-  // batch, unbalanced accounting) and is the only thing that decides.
+  // …/complete, which keeps the refusals it has (open shift, open batch) and
+  // is the only thing that decides. A mismatch in the figures is not a refusal.
   const boxing = useMemo(
     () => boxingState(
       batches.map((b) => ({
@@ -2852,7 +2842,7 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
     try {
       const res = await apiFetch(`/api/v1/production/job-cards-v2/${jcId}/complete`, { method: "PUT" });
       if (!res.ok) {
-        // The server's refusals ARE the answer — an open shift or an unbalanced
+        // The server's refusals ARE the answer — an open shift or an open
         // batch is something the operator has to go and fix, so its message is
         // shown as it stands rather than reworded or worked around.
         setCompleteMsg({ kind: "err", msg: await readApiErrorMessage(res, `HTTP ${res.status}`) });
@@ -4037,8 +4027,9 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     let openCount = 0, closedCount = 0, cancelledCount = 0;
     let producedTotal = 0;
     let inputTotal = 0;
+    // Process loss and giveaway are one figure (21 Dec 2026); a batch closed
+    // before then still stores its giveaway apart, so the two are added.
     let processLossTotal = 0;
-    let egaTotal = 0;
     let controlSampleTotal = 0;
     // R10 — closed-only totals: feed the "remaining FG to produce"
     // hint on the next batch so the operator sees what's still owed,
@@ -4053,8 +4044,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       else cancelledCount += 1;
       producedTotal      += num(b.produced_qty_kg);
       inputTotal         += num(b.input_qty_kg);
-      processLossTotal   += num(b.process_loss_kg);
-      egaTotal           += num(b.extra_give_away_qty);
+      processLossTotal   += num(b.process_loss_kg) + num(b.extra_give_away_qty);
       controlSampleTotal += num(b.control_sample_kg);
       if (b.status === "closed") {
         closedProducedKg    += num(b.fg_actual_kg)    || num(b.produced_qty_kg);
@@ -4065,7 +4055,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       total: batches.length,
       openCount, closedCount, cancelledCount,
       producedTotal, inputTotal, processLossTotal,
-      egaTotal, controlSampleTotal,
+      controlSampleTotal,
       closedProducedKg, closedProducedUnits,
     };
   }, [batches]);
@@ -4356,7 +4346,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
 
   // Calculated figures (lib/job-card-calculated) apply only where the form can
   // be saved: an open batch, unlocked, started, by someone who may edit. A
-  // closed batch shows what it saved, admin override included.
+  // closed batch shows what it saved, the production head's edit included.
   const calcApplies = batchIsOpen && !lock.isLocked && !isLifecycleLocked(detail.status) && canEditAccounting;
   // FG from the batch's boxes, when it has any; null means FG kg is typed.
   const boxFg = useMemo(
@@ -4378,7 +4368,8 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     () => (boxFg && boxUnitWt > 0 ? String(Math.round(boxFg.kg / boxUnitWt)) : fgActualUnitsTyped),
     [boxFg, boxUnitWt, fgActualUnitsTyped],
   );
-  const [processLoss,   setProcessLoss]   = useState(lossFromServer);
+  // Process loss is not typed (21 Dec 2026): the summary below works it out
+  // from RM taken and what came out. Only its remark is still entered.
   const [processLossRemark, setProcessLossRemark] = useState(remarkFromServer);
 
   // formDirty guards the auto-poll / focus-refetch path: the page-level
@@ -4412,15 +4403,22 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     setSelectedBatchId(nextId);
   }, [selectedBatchId]);
 
-  // ── Admin override (closed-batch editing) ─────────────────────────
-  // A closed batch is normally read-only.  Admins can flip this flag
-  // to re-edit the output snapshot in-place; the save POSTs an
-  // `admin_override: true` body which the server validates against
-  // the caller's role before writing.  Reset whenever the operator
-  // navigates to a different batch (so the override doesn't silently
-  // leak across batches).
+  // ── Closed-batch editing (production head) ────────────────────────
+  // A closed batch is normally read-only.  The production head can flip
+  // this flag to re-edit the output snapshot in-place (it was the admins'
+  // until 21 Dec 2026; an admin now needs the production_head role like
+  // anyone else).  The save POSTs `admin_override: true` — the field keeps
+  // its old name — and the server checks the caller's role before writing.
+  // Reset whenever the operator navigates to a different batch (so the
+  // flag doesn't silently leak across batches).
   const isAdmin = useIsAdmin();
+  const me = useMe();
+  const mayEditClosedBatch = isProductionHead(me);
   const [adminOverride, setAdminOverride] = useState(false);
+  const adminOverrideActive = adminOverride && mayEditClosedBatch && !!selectedBatch && !batchIsOpen;
+  // Process loss is worked out (calculatedLoss) wherever the figures can still
+  // change. A closed batch nobody is editing shows what it was saved with.
+  const lossIsCalculated = batchIsOpen || adminOverrideActive;
   useEffect(() => {
     setAdminOverride(false);
     // R10 — switching batches resets BOTH dirty flags so an unrelated
@@ -4549,15 +4547,16 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     queueMicrotask(() => {
       setFgActualKg(fgKgFromServer);
       setFgActualUnits(fgUnitsFromServer);
-      setProcessLoss(lossFromServer);
       setProcessLossRemark(remarkFromServer);
     });
-  }, [fgKgFromServer, fgUnitsFromServer, lossFromServer, remarkFromServer]);
+  }, [fgKgFromServer, fgUnitsFromServer, remarkFromServer]);
 
-  // EGA hydration — R10 per-batch scoped (was JC-level via
-  // detail.accounting.extra_give_away_qty, which leaked Batch 1's
-  // closure EGA into Batch 2's form when the operator opened a fresh
-  // batch). Order:
+  // The giveaway (EGA) this batch was SAVED with. It is no longer typed: since
+  // 21 Dec 2026 the calculated loss covers it. Still read so that a batch saved
+  // before then shows its loss and giveaway as one figure, and so the next save
+  // clears the old giveaway row instead of counting it twice. Per-batch scoped
+  // (was JC-level via detail.accounting.extra_give_away_qty, which leaked
+  // Batch 1's closure EGA into Batch 2). Order:
   //   1. Closed batch: BatchRow snapshot (set on close).
   //   2. Open batch: the consolidated balance_materials row tagged
   //      with THIS batch_id and balance_type='extra_given'.
@@ -4593,23 +4592,13 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     }
     return "";
   }, [selectedBatch, detail.accounting?.extra_give_away_qty, detail.balance_materials]);
-  const [extraGiveawayQty, setExtraGiveawayQty] = useState(egaFromServer);
   // Partial dispatch on completion. Deliberately NOT seeded from the server:
   // it is a per-completion decision, not a stored attribute of the batch, and
   // pre-filling last time's number is how an operator dispatches the wrong
   // quantity without noticing. Blank = send everything (the legacy default).
   const [dispatchQtyKg, setDispatchQtyKg] = useState("");
-  // Admin override for the balance gate. The server ignores it for non-admins,
-  // but without a control here the completion_blocked message told the operator
-  // to "ask an admin to override" while offering no way for the admin to do it
-  // -- the checkbox that used to carry this lived in the deleted close modal.
-  // Not sticky: it resets on every render of a fresh form, so an override is a
-  // deliberate act per completion rather than a mode someone leaves switched on.
-  const [allowUnbalanced, setAllowUnbalanced] = useState(false);
-  // The override is for admins and floor managers (useHasRole counts admins),
-  // and only with a reason the server records on the card's Remarks.
-  const canOverrideBalance = useHasRole("floor_manager");
-  const [overrideReason, setOverrideReason] = useState("");
+  // (There is no "complete even if it doesn't balance" control any more: since
+  // 21 Dec 2026 a mismatch never stops a batch or a job card.)
   // Marks a dirty section like every other tracked input. Without this, a save
   // where the dispatch qty is the ONLY thing the operator changed is rejected
   // as "Nothing changed" and the typed value is silently discarded -- and it
@@ -4619,12 +4608,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     setDispatchQtyKg(v);
     markSectionDirty("dispatch_qty");
   }, [markSectionDirty]);
-  useEffect(() => {
-    if (formDirty.current) return;
-    queueMicrotask(() => {
-      setExtraGiveawayQty(egaFromServer);
-    });
-  }, [egaFromServer]);
 
   // Per-line inputs re-hydrated from the saved detail, the same way the scalar
   // FG fields above are. Without this, a successful save followed by onReload()
@@ -4966,27 +4949,10 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       }
     }
   }, [markSectionDirty, netWtPerUnit]);
-  const onChangeProcessLoss = useCallback((v: string) => {
-    markSectionDirty("output_qty");
-    setProcessLoss(v);
-  }, [markSectionDirty]);
   const onChangeProcessLossRemark = useCallback((v: string) => {
     markSectionDirty("output_qty");
     setProcessLossRemark(v);
   }, [markSectionDirty]);
-
-  // Operator-stated: Process Loss % should read off FG Actual Kg, not
-  // rm_issued + carried_in. The previous total-input denominator went to
-  // "—" whenever the JC had no RM indent (common when testing), which the
-  // operator read as "the field isn't calculating". Anchoring on the FG
-  // output gives a meaningful loss % the moment the operator records FG
-  // qty, regardless of upstream indent state.
-  const processLossPct = useMemo(() => {
-    const pl = num(processLoss);
-    const fgKg = num(fgActualKg);
-    if (fgKg <= 0 || !pl) return null;
-    return (pl / fgKg) * 100;
-  }, [processLoss, fgActualKg]);
 
   // ── Accounting Summary rows, one per RM/PM ───────────────────────────────
   // Off-grade excludes wastage and control_sample, matching the offgradeTotal
@@ -5034,36 +5000,26 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     [additives],
   );
   // Accounting Summary computed totals ─────────────────────────────────────
-  // C3-H3 — rewrites the live preview to byte-for-byte match the server
-  // formulas in jc_accounting_v2.save_accounting:
+  // The live preview for the batch on screen, from what the form holds:
   //
-  //   total_input        = rm_issued_kg + carried_in_kg     (NOT rm alone)
-  //   process_loss_pct   = process_loss / total_input * 100
-  //   ega_loss_pct       = ega_loss / total_input * 100     (from /accounting)
-  //   invisible_loss_pct = process_loss_pct + ega_loss_pct
-  //   total_loss_pct     = (process + ega + rejection + offgrade) / total_input * 100
-  //                        (NOTE: NO wastage, NO balance, NO control_sample)
+  //   RM taken     = rm_issued_kg + carried_in_kg, else the RM consumption typed
+  //   process loss = RM taken − (FG + returned + off-grade + QC sample + wastage)
+  //                  — worked out, not typed (21 Dec 2026). On a packing stage
+  //                  that gap is loss and giveaway together, so there is no
+  //                  separate giveaway (EGA) figure any more.
+  //   loss %       = loss / FG Actual Kg
   //
-  // Balance-tolerance also comes from the server now (C3-CRIT-2): the
-  // backend exposes accounting.allowed_balance_tolerance_pct (BOM-header
-  // setting, default 0.001 = 0.1 %). The hardcoded 0.5 % the previous
-  // implementation used was wrong by 5×. BALANCE_TOLERANCE_KG (50 g)
-  // remains the absolute floor for very small batches.
+  // The save sends that loss as process_loss_qty with extra_give_away_qty 0, so
+  // the server's own check (jc_accounting_v2.save_accounting) agrees with what
+  // is shown here.
   //
-  // Two-phase rendering:
-  //   1. Before a save, the preview reproduces these formulas locally
-  //      (operator sees a faithful estimate as they type).
-  //   2. After a save, AccountingTab refetches GET /accounting and we
-  //      prefer the server's authoritative R9 row whenever it's present
-  //      in detail.accounting.
-  // Server stores tolerance as a fraction (0.001 = 0.1 %); the designed 0.1 %
-  // when the backend hasn't surfaced it yet. %-units for the summary display.
+  // The tolerance comes from the server (accounting.allowed_balance_tolerance_pct,
+  // a fraction set on the BOM header). It only decides the COLOUR of a mismatch
+  // now: nothing is refused for being out of balance.
   const allowedToleranceFrac = toleranceFraction(effectiveAccounting?.allowed_balance_tolerance_pct);
   const allowedTolerancePctUnits = allowedToleranceFrac * 100;
 
   const carriedInKg = num(String(effectiveAccounting?.carried_in_kg ?? detail.carried_qty_kg ?? 0));
-  const egaLossPctFromServer =
-    effectiveAccounting?.ega_loss_pct != null ? num(String(effectiveAccounting.ega_loss_pct)) : 0;
 
   const summary = useMemo(() => {
     // R10/C6 — control_sample is no longer a rejection category; it has its
@@ -5079,12 +5035,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     );
     const offgradeTotal = rejTotal; // off-grade = non-control, non-wastage rejections
     const fgOutKg = num(fgActualKg);
-    const rawProcessLoss = num(processLoss);
-    // Operator-stated: wastage rolls into Process Loss as a display
-    // aggregate. Storage stays split (wastage_qty + process_loss_qty
-    // remain separate columns server-side for the conservation
-    // identity), but the summary card shows a single combined number.
-    const lossKg = rawProcessLoss + wastageTotal;
 
     // total_input — the conservation denominator. Canonical source is
     // (rm_issued + carried_in) per the server. But operators frequently
@@ -5126,40 +5076,41 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     const inputBasis: "indent" | "consumption" | "none" =
       canonicalInput > 0 ? "indent" : rmConsumptionTotal > 0 ? "consumption" : "none";
 
-    // EGA — operator's typed value is the truth source while the
-    // accounting summary row remains absent (PUT /accounting/summary
-    // isn't wired into Save Output yet, so server-side ega_loss_pct is
-    // NULL on most JCs). Fall back to the server projection only when
-    // the operator hasn't typed an EGA yet.
-    const egaTypedKg = num(extraGiveawayQty);
-    const egaAbsKg =
-      egaTypedKg > 0
-        ? egaTypedKg
-        : (egaLossPctFromServer > 0 && totalInput > 0
-            ? (egaLossPctFromServer / 100) * totalInput
-            : 0);
+    // Process loss — worked out, not typed (21 Dec 2026): what is left of the
+    // RM taken once FG, returned material, off-grade, QC sample and wastage
+    // are counted. On a packing stage that gap is loss and giveaway together.
+    // Only where the figures can still change: a closed batch nobody is
+    // editing shows what it saved (its loss plus the giveaway it closed with).
+    const worked = calculatedLoss({
+      takenKg: totalInput,
+      fgKg: fgOutKg,
+      otherOutKg: balTotal + offgradeTotal + ctrlSample + wastageTotal,
+    });
+    // Not known until both RM taken and FG kg are there.
+    const lossPending = lossIsCalculated && worked.lossKg == null;
+    const rawProcessLoss = lossIsCalculated
+      ? (worked.lossKg ?? 0)
+      : num(lossFromServer) + num(egaFromServer);
+    // Operator-stated: wastage rolls into Process Loss as a display
+    // aggregate. Storage stays split (wastage_qty + process_loss_qty
+    // remain separate columns server-side for the conservation
+    // identity), but the summary card shows a single combined number.
+    const lossKg = rawProcessLoss + wastageTotal;
 
-    // Conservation identity. EGA was previously missing from the
-    // output side, so a JC with EGA = 3 kg silently looked "balanced"
-    // even when the typed-but-unsaved EGA value exceeded the 0.1 %
-    // tolerance. Adding it here closes the gap. Raw process_loss +
-    // wastage still tracked separately so the math matches the server
-    // byte-for-byte; the display aggregate (`lossKg`) doesn't
-    // double-count.
-    const totalAccounted = fgOutKg + rawProcessLoss + balTotal + offgradeTotal + ctrlSample + wastageTotal + egaAbsKg;
-    const balanceDiff = totalInput > 0 ? totalInput - totalAccounted : null;
+    // Conservation identity. Raw process loss + wastage are tracked apart so
+    // the math matches the server; the display aggregate (`lossKg`) doesn't
+    // double-count. With the loss worked out, the only mismatch an editable
+    // batch can show is more accounted for than was taken (`overKg`) — and
+    // while the loss is still pending there is nothing to compare yet.
+    const totalAccounted = fgOutKg + rawProcessLoss + balTotal + offgradeTotal + ctrlSample + wastageTotal;
+    const balanceDiff = totalInput > 0 && !lossPending ? totalInput - totalAccounted : null;
     const balanceDiffPct = balanceDiff != null && totalInput > 0
       ? Math.abs(balanceDiff / totalInput) * 100
       : null;
-    // The server's rule (job-card-balance.ts) — the 50 g floor it used to
-    // add passed small batches the server then refused.
+    // The server's rule (job-card-balance.ts). It decides the colour only.
     const isBalanced = isWithinBalance(balanceDiff, totalInput, allowedToleranceFrac);
-    const allowedKg = balanceDiff != null ? allowedDifferenceKg(totalInput, allowedToleranceFrac) : null;
 
     // Loss percentages anchor on FG Actual Kg (operator rule).
-    // egaAbsKg above is the truth source — used by both the % strip
-    // numerators and the conservation identity, so the two are
-    // self-consistent.
     const lossDenom = fgOutKg;
     // lossKg already includes wastage (rolled into Process Loss above),
     // so the loss-pct numerators just reuse it directly. Off-grade is
@@ -5167,11 +5118,8 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     // same operational bucket). "Other Loss" is retired entirely.
     const pct = (n: number) => lossDenom > 0 ? (n / lossDenom) * 100 : null;
     const localProcessLossPct = pct(lossKg);
-    const localInvisibleLossPct = lossDenom > 0
-      ? ((lossKg + egaAbsKg) / lossDenom) * 100
-      : null;
     const localTotalLossPct = lossDenom > 0
-      ? ((lossKg + egaAbsKg + offgradeTotal) / lossDenom) * 100
+      ? ((lossKg + offgradeTotal) / lossDenom) * 100
       : null;
 
     // R10 / Bug 1 fix — the LIVE preview for the currently-selected batch
@@ -5190,9 +5138,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     // is internally consistent. The total roll-up sums per-batch
     // snapshots + the live summary for the selected batch, so it stays
     // accurate too.
-    const localEgaLossPct = lossDenom > 0 && egaAbsKg > 0
-      ? (egaAbsKg / lossDenom) * 100
-      : null;
 
     // Additives qty (data-keeping bucket). Set further below once the
     // additives state hook exists; default to 0 here so the SummaryCard
@@ -5200,37 +5145,41 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     const additivesKgTotal = additives.reduce((acc, a) => acc + num(a.qty), 0);
 
     return {
-      // RM consumed surfaces operator's typed RM total (excludes PM) —
-      // used by the qty strip "RM Consumed" KV and as the conservation
-      // input when the canonical indent flow was skipped.
+      // RM taken (the summary's "RM Taken"): what was issued + carried in, or
+      // the operator's typed RM total (excludes PM) when the indent flow was
+      // skipped. The field keeps its old name.
       rmConsumedKg: canonicalInput > 0 ? canonicalInput : rmConsumptionTotal,
       fgOutKg,
-      // EGA qty — surfaced explicitly in the summary so the operator
-      // sees the kg value alongside the EGA Loss % strip below.
-      egaKg: egaAbsKg,
       additivesKg: additivesKgTotal,
       lossKg, balTotal, offgradeTotal, ctrlSample,
-      // R9 percentages — derived from the SAME local state as the kg
-      // buckets above so kg/% always agree. (Bug 1 fix: previously these
-      // preferred server-stored values, producing kg-vs-% mismatches when
-      // the operator's typed state diverged from the last persisted save.)
+      // Percentages — derived from the SAME local state as the kg buckets
+      // above so kg/% always agree.
       processLossPct:   localProcessLossPct,
-      egaLossPct:       localEgaLossPct,
-      invisibleLossPct: localInvisibleLossPct,
       totalLossPct:     localTotalLossPct,
       offgradePct:      pct(offgradeTotal),
       balanceDiff,
       balanceDiffPct,
       isBalanced,
       tolerancePct:     allowedTolerancePctUnits,
-      allowedKg,
       inputBasis,
+      // For the form and the save (not part of SummaryCardData): the loss
+      // without wastage — what is stored as the process loss — whether it
+      // could be worked out yet, and how far the figures exceed the RM taken.
+      processLossKg: rawProcessLoss,
+      lossPending,
+      overKg: lossIsCalculated ? worked.overKg : 0,
     };
   }, [
-    fgActualKg, processLoss, balance, rejections, controlSampleKg, rmIssuedKg,
-    carriedInKg, egaLossPctFromServer, allowedToleranceFrac, allowedTolerancePctUnits, effectiveAccounting,
-    consumption, extraGiveawayQty, additives,
+    fgActualKg, balance, rejections, controlSampleKg, rmIssuedKg,
+    carriedInKg, allowedToleranceFrac, allowedTolerancePctUnits,
+    consumption, additives, articles, lossIsCalculated, lossFromServer, egaFromServer,
   ]);
+
+  // Loss as a share of FG, for the read-only box beside the calculated figure
+  // (the stored process loss, i.e. without wastage — as the typed field read).
+  const processLossPct = summary.fgOutKg > 0 && summary.processLossKg > 0
+    ? (summary.processLossKg / summary.fgOutKg) * 100
+    : null;
 
   // R10 — Per-batch accounting summaries.  computeBatchSummary
   // sources each batch's metrics from the persisted detail arrays
@@ -5254,13 +5203,12 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
   // Roll-up: sum mass buckets across batches and re-derive percentages
   // + the global is_balanced from the aggregate denominators.
   const totalSummary = useMemo<SummaryCardData>(() => {
-    let rmConsumedKg = 0, fgOutKg = 0, egaKg = 0, additivesKg = 0;
+    let rmConsumedKg = 0, fgOutKg = 0, additivesKg = 0;
     let lossKg = 0, balTotal = 0, offgradeTotal = 0, ctrlSample = 0;
     let totalInput = 0;
     for (const { batch, summary: s } of perBatchSummaries) {
       rmConsumedKg  += s.rmConsumedKg;
       fgOutKg       += s.fgOutKg;
-      egaKg         += s.egaKg;
       additivesKg   += s.additivesKg;
       lossKg        += s.lossKg;
       balTotal      += s.balTotal;
@@ -5269,8 +5217,9 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       const claimed = num(String(batch.input_qty_kg ?? 0));
       totalInput += claimed > 0 ? claimed : s.rmConsumedKg;
     }
+    // lossKg already holds wastage and any giveaway (one merged figure).
     const totalAccounted =
-      fgOutKg + lossKg + balTotal + offgradeTotal + ctrlSample + egaKg;
+      fgOutKg + lossKg + balTotal + offgradeTotal + ctrlSample;
     const balanceDiff = totalInput > 0 ? totalInput - totalAccounted : null;
     const balanceDiffPct = balanceDiff != null && totalInput > 0
       ? Math.abs(balanceDiff / totalInput) * 100
@@ -5279,18 +5228,15 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     const denom = fgOutKg;
     const pct = (n: number) => denom > 0 ? (n / denom) * 100 : null;
     return {
-      rmConsumedKg, fgOutKg, egaKg, additivesKg,
+      rmConsumedKg, fgOutKg, additivesKg,
       lossKg, balTotal, offgradeTotal, ctrlSample,
       processLossPct: pct(lossKg),
-      egaLossPct: denom > 0 && egaKg > 0 ? (egaKg / denom) * 100 : null,
-      invisibleLossPct: denom > 0 ? ((lossKg + egaKg) / denom) * 100 : null,
-      totalLossPct: denom > 0 ? ((lossKg + egaKg + offgradeTotal) / denom) * 100 : null,
+      totalLossPct: pct(lossKg + offgradeTotal),
       offgradePct: pct(offgradeTotal),
       balanceDiff,
       balanceDiffPct,
       isBalanced,
       tolerancePct: allowedTolerancePctUnits,
-      allowedKg: balanceDiff != null ? allowedDifferenceKg(totalInput, allowedToleranceFrac) : null,
       inputBasis: totalInput > 0 ? "indent" : "none",
     };
   }, [perBatchSummaries, allowedToleranceFrac, allowedTolerancePctUnits]);
@@ -5344,10 +5290,10 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     setFeedback(null);
 
     // Stage 3 guard: refuse to submit when no open batch is selected.
-    // Admin override (closed batch + checkbox toggled) bypasses this
-    // check — the POST body's admin_override flag tells the server to
-    // accept the save against a closed batch.  Server still validates
-    // the caller is admin before honouring it.
+    // The production head's closed-batch edit (closed batch + checkbox
+    // ticked) bypasses this check — the POST body's admin_override flag
+    // tells the server to accept the save against a closed batch.  Server
+    // still checks the caller is the production head before honouring it.
     if (selectedBatchId == null) {
       setFeedback({
         kind: "err",
@@ -5358,7 +5304,9 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     if (!batchIsOpen && !adminOverrideActive) {
       setFeedback({
         kind: "err",
-        msg: "Open a batch (or enable admin override) before saving output.",
+        msg: mayEditClosedBatch
+          ? "This batch is closed. Tick \"Production head — edit closed batch\" to change it, or open a new batch."
+          : "This batch is closed. Open a new batch before saving output — only the production head can edit a closed batch.",
       });
       return;
     }
@@ -5373,6 +5321,15 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     }
     if (boxFg && differs(fgActualKg, fgKgFromServer)) markSectionDirty("output_qty");
 
+    // The process loss is worked out, never typed: sent as the stored loss with
+    // the giveaway at 0 (the loss already covers it). Null until there is an FG
+    // figure — see process_loss_kg below.
+    const lossToSave = fgActualKg.trim() === "" ? null : summary.processLossKg;
+    // A giveaway saved before 21 Dec 2026 sits in its own balance row. Send the
+    // balance section so the server's replace drops that row; left in place it
+    // would be counted again next to the new loss.
+    if (num(egaFromServer) > 0) markSectionDirty("balance");
+
     // null vs 0 distinction:
     //   - blank input → null (operator hasn't recorded yet)
     //   - typed "0"   → 0 (legitimate zero-output batch)
@@ -5384,10 +5341,12 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       // additives) to that batch_id.  When omitted, server falls back
       // to its single-open-batch default; explicit beats default.
       batch_id:          selectedBatchId,
-      // Admin override flag — only set when the picked batch is closed
-      // AND the operator has checked the override box AND they're an
-      // admin.  Server gates on user.is_admin before honouring it.
-      ...(adminOverrideActive ? { admin_override: true } : {}),
+      // Closed-batch edit flag (still named admin_override) — only set when
+      // the picked batch is closed AND the box is ticked AND the user is the
+      // production head.  The server checks the role before honouring it.
+      // extra_give_away_qty 0 rides along so the batch row's old giveaway is
+      // replaced too (an open batch gets that from the completion call).
+      ...(adminOverrideActive ? { admin_override: true, extra_give_away_qty: 0 } : {}),
       fg_actual_kg:      fgActualKg.trim()    === "" ? null : num(fgActualKg),
       fg_actual_units:   fgActualUnits.trim() === "" ? null : parseInt(fgActualUnits, 10),
       fg_expected_kg:    expectedKg,
@@ -5401,8 +5360,9 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       // Actual Kg also blank, record_output then returned missing_qty
       // and the whole save 400'd. Sending null lets has_output_payload
       // skip the output row and persist just the consumption / byproducts
-      // the operator actually typed.
-      process_loss_kg:   processLoss.trim()   === "" ? null : num(processLoss),
+      // the operator actually typed. (The loss is calculated now, so it is
+      // null exactly when FG Actual Kg is blank.)
+      process_loss_kg:   lossToSave,
       // Free-text note on the output row explaining the process loss. Rides
       // the same /outputs save as process_loss_kg; null when blank.
       process_loss_remark: processLossRemark.trim() === "" ? null : processLossRemark.trim(),
@@ -5524,25 +5484,17 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       balanceMaterials.push({ bom_line_id: a.bom_line_id, balance_type: "returned", material_name: a.material_sku_name, qty_kg: v, remarks: null });
     }
 
-    // Extra giveaway (EGA) — R11/C7: packing stages only. Mirrors the
-    // backend's is_packing_stage gate at job_card_v2.py:107.
-    //
-    // Per-article attribution is unknowable post-run, so EGA submits a
-    // single consolidated row with the sentinel material_name the server
-    // recognises (job_card_v2.EGA_CONSOLIDATED_SENTINEL). bom_line_id
-    // stays null. The packing-stage gate is the only check the server
-    // runs for this row; the per-material item_type gate is skipped.
-    if (pmBearingStage) {
-      const extraKg = num(extraGiveawayQty);
-      if (extraKg > 0) {
-        balanceMaterials.push({
-          bom_line_id: null,
-          balance_type: "extra_given",
-          material_name: "CONSOLIDATED",
-          qty_kg: extraKg,
-          remarks: null,
-        });
-      }
+    // No extra-giveaway (EGA) row: since 21 Dec 2026 the giveaway is part of
+    // the calculated process loss, so nothing is sent as `extra_given`. The
+    // server replaces a batch's balance rows wholesale, which also drops a
+    // giveaway row saved before then (see the egaFromServer note above).
+    // The server skips an EMPTY list, so a card with no articles to list
+    // sends the old row back at 0 kg instead (zero is accepted on any stage).
+    if (num(egaFromServer) > 0 && balanceMaterials.length === 0) {
+      balanceMaterials.push({
+        bom_line_id: null, balance_type: "extra_given",
+        material_name: "CONSOLIDATED", qty_kg: 0, remarks: null,
+      });
     }
     // `balance_materials` is a first-class field on the v2 outputs endpoint
     // (RecordOutputV2Request at server_replica/app/modules/production/
@@ -5620,9 +5572,9 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       // refusing an unchanged save on a still-open batch would strand it with
       // no path to completion at all — and that is reachable through ordinary
       // use: whoever fills the form may lack overview/complete, or the first
-      // save's completion may have been blocked as unbalanced. Either way the
-      // dirty mask is cleared afterwards, so the supervisor who CAN complete
-      // arrives to a form with nothing dirty.
+      // save's completion may have failed part-way. Either way the dirty mask
+      // is cleared afterwards, so the supervisor who CAN complete arrives to a
+      // form with nothing dirty.
       const canStillComplete = batchIsOpen && canCompleteBatch;
       if (!hasAnyChange && !canStillComplete) {
         setFeedback({ kind: "err", msg: "Nothing changed — edit a field before saving." });
@@ -5646,9 +5598,9 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       const boxesNote = (data?.fg_from_boxes as { message?: string } | undefined)?.message;
       setFeedback(boxesNote ? { kind: "warn", msg: `Output saved. ${boxesNote}` } : { kind: "ok", msg: "Output saved." });
       // ── Persist the accounting summary row ────────────────────────
-      // Without this, job_card_accounting_v2 stays NULL on every JC
-      // and the /complete endpoint's R9 balance check returns
-      // {error: 'no_accounting'} → 400 when the operator hits Complete.
+      // Without this, job_card_accounting_v2 stays NULL for the batch and
+      // the Accounting screens have no saved figures to show (the server
+      // derives one itself when a card is completed without any).
       // Building the body from the same local state the SummaryCard
       // uses keeps server-saved is_balanced / balance_diff_kg /
       // *_loss_pct in lockstep with the live preview.
@@ -5689,22 +5641,24 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
         // (saved per article below) and show in the PM returns section.
         const balForSave = Object.entries(balance).reduce((a, [k, v]) => a + (_isRmKey(k) ? num(v) : 0), 0);
         const fgUnitsVal = fgActualUnits.trim() === "" ? null : parseInt(fgActualUnits, 10);
+        // The process loss this save stores: worked out by the summary (RM
+        // taken less everything that came out), with the giveaway inside it.
+        const lossForSave = summary.processLossKg;
         // Guard against the silent zero-input class of bugs: when
         // total_input_qty is 0 AND any output-side field is non-zero
-        // (FG actual / process loss / EGA / balance / byproducts / sample),
-        // the IS_BALANCED math will declare the batch unbalanced for the
-        // wrong reason — the operator never filled RM Issued / per-line
+        // (FG actual / balance / byproducts / sample), there is no RM taken
+        // to work the loss out from and the summary shows a mismatch for
+        // the wrong reason — the operator never filled RM Issued / per-line
         // consumption. Surface a non-blocking warning so they know to go
         // back and fill RM, without blocking the save itself (the output
         // row + sibling consumption are already persisted by the prior
         // POST /outputs call, and re-saving will refresh the summary).
         const outputSideTotal =
-          fgKg + num(processLoss) + num(extraGiveawayQty)
-          + balForSave + offgradeForSave + wastageForSave + num(controlSampleKg);
+          fgKg + balForSave + offgradeForSave + wastageForSave + num(controlSampleKg);
         if (totalInputForSave <= 0 && outputSideTotal > 0) {
           setFeedback({
             kind: "err",
-            msg: "Output saved, but no RM Issued / consumption was filled — the IS_BALANCED summary will show as unbalanced until you record the input quantity.",
+            msg: "Output saved, but no RM taken is recorded (nothing issued, carried in or consumed), so the process loss can't be worked out. Fill the RM and save again.",
           });
         }
         const summaryBody: Record<string, unknown> = {
@@ -5713,8 +5667,9 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
           output_qty:           fgKg,
           output_uom:           "KGS",
           output_qty_units:     fgUnitsVal != null && Number.isFinite(fgUnitsVal) ? fgUnitsVal : null,
-          process_loss_qty:     num(processLoss),
-          extra_give_away_qty:  num(extraGiveawayQty),
+          process_loss_qty:     lossForSave,
+          // Always 0: the giveaway is inside the calculated loss (21 Dec 2026).
+          extra_give_away_qty:  0,
           balance_material_qty: balForSave,
           offgrade_total_qty:   offgradeForSave,
           rejection_qty:        0,  // off-grade and rejection are one bucket per operator policy
@@ -5740,7 +5695,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
           // Server envelope varies across the v2 history: some routes
           // return {saved: row}, some return {row}, some return the row
           // directly. Pick whichever shape is present; non-null means
-          // accounting.* is now populated for /complete's balance gate.
+          // accounting.* is now populated for this batch.
           const accFromSummary =
             (sumJson && typeof sumJson === "object" && sumJson.saved && typeof sumJson.saved === "object"
               ? (sumJson.saved as NonNullable<JobCardDetail["accounting"]>)
@@ -5757,10 +5712,11 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
           //
           // It runs HERE, after the accounting summary, and not in the
           // /outputs call above, because the summary POST is what
-          // computes the AUTHORITATIVE is_balanced (the R9 conservation
-          // identity, server-side, against the BOM's own tolerance).
-          // Sending the client's guess with the first call would gate
-          // completion on a number the server had not yet agreed with.
+          // computes the server's own is_balanced (the R9 conservation
+          // identity, against the BOM's own tolerance) — stored on the
+          // batch row for the Accounting screen's colour. It no longer
+          // decides anything: since 21 Dec 2026 a batch completes whether
+          // or not its figures tally.
           //
           // A second POST to the same endpoint carrying only the
           // completion fields: `has_output_payload` is true (produced
@@ -5773,7 +5729,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
           // balance_difference_qty. Reading the wrong key is silent: it yields
           // undefined, so every completion posted a null difference, the batch
           // row kept NULL (close_batch COALESCEs it), and the operator was
-          // never told how far off an unbalanced batch actually was.
+          // never told how far off a batch that didn't tally actually was.
           const accForClose = accFromSummary as
             | { is_balanced?: boolean | null;
                 balance_difference_qty?: number | string | null }
@@ -5792,10 +5748,11 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
                     output_qty_units: fgActualUnits.trim() === ""
                       ? null : parseInt(fgActualUnits, 10),
                     rm_consumed_kg: rmConsumedTypedKg > 0 ? rmConsumedTypedKg : 0,
-                    extra_give_away_qty: num(extraGiveawayQty) || 0,
+                    // The calculated loss, giveaway included; so the giveaway
+                    // itself is 0 and the batch row carries one figure.
+                    process_loss_kg: lossForSave,
+                    extra_give_away_qty: 0,
                     is_balanced: accForClose?.is_balanced ?? null,
-                    allow_unbalanced: allowUnbalanced,
-                    override_reason: allowUnbalanced ? overrideReason : null,
                     balance_difference_qty: accForClose?.balance_difference_qty != null
                       ? Number(accForClose.balance_difference_qty) : null,
                     // Omitted (null) means "dispatch the whole produced qty" —
@@ -5813,27 +5770,24 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
                     completion_blocked?: { message?: string } }
                 | null;
               if (cRes.ok && cJson?.completed) {
-                // The server records the override (and the reason) only when the
-                // saved accounting really doesn't balance — the same verdict as
-                // accForClose.is_balanced from this save.
+                // A mismatch does not stop the batch; say so when there is
+                // one, so nobody is surprised by the amber figure afterwards.
                 setFeedback({
                   kind: "ok",
-                  msg: allowUnbalanced && accForClose?.is_balanced !== true
-                    ? "Output saved and batch completed although it doesn't balance. Your reason is recorded in Remarks."
+                  msg: accForClose?.is_balanced === false
+                    ? "Output saved and batch completed. Its figures don't tally — see the Accounting Summary."
                     : "Output saved and batch completed.",
                 });
-                // An override is a deliberate act per completion, not a mode.
-                setAllowUnbalanced(false);
-                setOverrideReason("");
                 await refetchBatches();
               } else if (cRes.ok && cJson?.completion_blocked) {
-                // Saved but NOT completed — the batch is unbalanced. This
-                // is deliberately not an error: the operator's figures are
-                // safely stored, the batch simply stays open.
+                // Saved but NOT completed. The one case left is boxes that
+                // changed after the accounting was saved (accounting_stale);
+                // the server's sentence says what to do. Not a failed save:
+                // the figures are stored, the batch simply stays open.
                 setFeedback({
                   kind: "err",
                   msg: cJson.completion_blocked.message
-                    || "Output saved, but the batch was not completed: its accounting is unbalanced.",
+                    || "Output saved, but the batch was not completed. Check its boxes and save again.",
                 });
               } else if (!cRes.ok) {
                 const m = (cJson as { message?: string } | null)?.message
@@ -5864,10 +5818,8 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
             }
           }
         } else {
-          // Surface the failure instead of swallowing — without this,
-          // /complete will still 400 with "no_accounting" and the
-          // operator has no idea why their save "succeeded" but
-          // Complete still fails.
+          // Surface the failure instead of swallowing: the batch is only
+          // completed after its summary is stored, so this save left it open.
           let msg = `HTTP ${sumRes.status}`;
           try {
             const j = await sumRes.json();
@@ -5876,14 +5828,14 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
           console.warn("[save-output] /accounting/summary failed:", msg, summaryBody);
           setFeedback({
             kind: "err",
-            msg: `Output saved, but the accounting summary save failed (${msg}). Complete will be blocked — please retry Save Output.`,
+            msg: `Output saved, but the accounting summary save failed (${msg}), so the batch was not completed — please save again.`,
           });
         }
       } catch (err) {
         console.warn("[save-output] /accounting/summary threw:", err);
         setFeedback({
           kind: "err",
-          msg: `Output saved, but the accounting summary call threw: ${friendlyApiError(err)}. Complete will be blocked.`,
+          msg: `Output saved, but the accounting summary call failed: ${friendlyApiError(err)}. The batch was not completed — please save again.`,
         });
       }
       // C3-H3 — backup GET /accounting in case the summary PUT above
@@ -5934,25 +5886,23 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     }
   }
 
-  // R11/C7 — EGA only renders on packing stages. PM Variance block also
-  // gated on packing-stage detection (PM stocks are only consumed there).
-  // EGA is now consolidated (no per-article picker), so the rmArticles
-  // memo that previously filtered for the dropdown is gone.
+  // R11/C7 — the PM Variance block is gated on packing-stage detection (PM
+  // stocks are only consumed there). There is no EGA field any more: the
+  // calculated loss covers the giveaway (21 Dec 2026).
   // C3: any operational input is disabled when locked. We compute this
   // OR with submitting so the save-in-flight state still wins (you can't
   // edit mid-flight either).
   // Stage 3: also disabled when no batch is selected or the selected
   // batch isn't open — closed/cancelled batches are read-only views
-  // of their persisted accounting state.  Admin override flips a
-  // closed batch back to editable so admins can correct mistakes
-  // post-close (the save POSTs admin_override=true and the server
-  // gates that against the caller's role).
+  // of their persisted accounting state.  The production head's tick
+  // (adminOverrideActive, defined with the state above) flips a closed
+  // batch back to editable so mistakes can be corrected post-close (the
+  // save POSTs admin_override=true and the server checks the caller's role).
   const noBatchPicked = selectedBatchId == null;
-  const adminOverrideActive = adminOverride && isAdmin && !!selectedBatch && !batchIsOpen;
   const formGatedByBatch = noBatchPicked || (!batchIsOpen && !adminOverrideActive);
   // R10 — Lifecycle gate: every field stays read-only until the operator
-  // clicks START (status flips to in_progress). Admin override does NOT
-  // bypass this — the override is for closed-batch edits, not pre-start.
+  // clicks START (status flips to in_progress). The closed-batch edit does
+  // NOT bypass this — it is for closed-batch edits, not pre-start.
   const lifecycleLocked = isLifecycleLocked(detail.status);
   // !canEditAccounting folds in the accounting/edit gate: the whole Output &
   // Accounting form (inputs + the FormFooter submit) becomes read-only for
@@ -6196,12 +6146,8 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
               value={<span><span>{fmtNum(batchRollup.inputTotal)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>}
             />
             <KV
-              label="Process Loss"
+              label={lossLabel(pmBearingStage)}
               value={<span><span>{fmtNum(batchRollup.processLossTotal)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>}
-            />
-            <KV
-              label="EGA"
-              value={<span><span>{fmtNum(batchRollup.egaTotal)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>}
             />
             <KV
               label="QC Sample"
@@ -6261,7 +6207,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
                 <caption className="sr-only">Batches on this job card, with the figures saved against each.</caption>
                 <thead className="bg-[var(--surface-subtle)]">
                   <tr className="border-b border-[var(--aws-border)]">
-                    {["Batch", "Status", "Produced (kg)", "Input (kg)", "Process Loss (kg)", "Opened", "Closed", "Actions"].map((h) => (
+                    {["Batch", "Status", "Produced (kg)", "Input (kg)", `${lossLabel(pmBearingStage)} (kg)`, "Opened", "Closed", "Actions"].map((h) => (
                       <th key={h} className="px-2 py-1 text-left text-[10px] font-bold uppercase tracking-wide text-[var(--text-secondary)] whitespace-nowrap">{h}</th>
                     ))}
                   </tr>
@@ -6277,7 +6223,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
                       </td>
                       <td className="px-2 py-1 font-mono">{batchNumCell(r.b.produced_qty_kg)}</td>
                       <td className="px-2 py-1 font-mono">{batchNumCell(r.b.input_qty_kg)}</td>
-                      <td className="px-2 py-1 font-mono">{batchNumCell(r.b.process_loss_kg)}</td>
+                      <td className="px-2 py-1 font-mono">{batchNumCell(batchLossKg(r.b))}</td>
                       <td className="px-2 py-1 whitespace-nowrap text-[var(--text-secondary)]">{r.b.opened_at_ist || "—"}</td>
                       <td className="px-2 py-1 whitespace-nowrap text-[var(--text-secondary)]">{r.b.closed_at_ist || "—"}</td>
                       <td className="px-2 py-1">
@@ -6328,8 +6274,8 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
                       <dd className="font-mono">{batchNumCell(r.b.input_qty_kg)}</dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">Process Loss (kg)</dt>
-                      <dd className="font-mono">{batchNumCell(r.b.process_loss_kg)}</dd>
+                      <dt className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">{lossLabel(pmBearingStage)} (kg)</dt>
+                      <dd className="font-mono">{batchNumCell(batchLossKg(r.b))}</dd>
                     </div>
                     <div>
                       <dt className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">Opened</dt>
@@ -6361,12 +6307,13 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
             {batchActionMsg.msg}
           </div>
         ) : null}
-        {/* Status banners — closed batch with admin override toggle for
-            admins, plain warning for non-admins.  When admin override is
-            on, the form below becomes editable and Save Output posts
-            admin_override=true. */}
+        {/* Status banners — closed batch with the edit toggle for the
+            production head (it was the admins' until 21 Dec 2026), plain
+            warning for everyone else.  When the toggle is on, the form
+            below becomes editable and Save Output posts admin_override=true
+            (the field keeps its old name). */}
         {selectedBatch && !batchIsOpen ? (
-          isAdmin ? (
+          mayEditClosedBatch ? (
             <div
               role="status"
               className="text-[12px] px-2 py-1.5 rounded border bg-[#fff7e6] border-[#f0d099] text-[#8a5e10] flex flex-col sm:flex-row sm:items-center gap-2"
@@ -6374,7 +6321,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
               <span className="flex-1">
                 {batchLabel(selectedBatch)} is {selectedBatch.status}.{" "}
                 {adminOverrideActive ? (
-                  <strong>Admin override active</strong>
+                  <strong>You are editing a closed batch</strong>
                 ) : (
                   <>Editing is disabled by default.</>
                 )}
@@ -6387,7 +6334,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
                   className="accent-[var(--aws-orange)]"
                 />
                 <span className="text-[11px] font-semibold">
-                  Admin override — edit closed batch
+                  Production head — edit closed batch
                 </span>
               </label>
             </div>
@@ -6396,7 +6343,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
               role="status"
               className="text-[12px] px-2 py-1.5 rounded border bg-[#fff7e6] border-[#f0d099] text-[#8a5e10]"
             >
-              {batchLabel(selectedBatch)} is {selectedBatch.status}. The form below is read-only — only admins can edit closed batches.
+              {batchLabel(selectedBatch)} is {selectedBatch.status}. The form below is read-only — only the production head can edit a closed batch.
             </div>
           )
         ) : selectedBatch == null && batches.length > 0 ? (
@@ -6462,9 +6409,11 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
         ) : null}
 
         {/* SFG output + process loss per process (and per raw material where the
-            process keeps materials apart). Its totals fill Process Loss and —
-            when the last step makes this card's output and no boxes do — FG
-            Actual Kg; the page's own Save stores them as before. */}
+            process keeps materials apart). When the last step makes this card's
+            output and no boxes do, its total fills FG Actual Kg; the page's own
+            Save stores that as before. The per-process losses stay a record of
+            where the loss happened: the card's own Process Loss is worked out
+            from RM taken (21 Dec 2026), so they no longer fill it. */}
         <OutputBreakdown
           jcId={detail.job_card_id}
           batchId={selectedBatchId}
@@ -6472,7 +6421,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
           fgFromBoxes={!!boxFg}
           reloadKey={detail}
           onApplied={(totals) => {
-            onChangeProcessLoss(String(totals.loss_kg));
             if (totals.fg_kg != null && !boxFg) onChangeFgActualKg(String(totals.fg_kg));
           }}
         />
@@ -6933,16 +6881,37 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
           + Add another
         </button>
 
-        {/* Process Loss + computed % */}
+        {/* Process loss — worked out, not typed (21 Dec 2026): RM taken less
+            everything that came out. On a packing stage the same gap is loss
+            and giveaway together, so there is no separate EGA field. A closed
+            batch nobody is editing shows the figure it was saved with. */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
-          <FormNumber label="Process Loss (kg)" value={processLoss} onChange={onChangeProcessLoss} disabled={inputsDisabled} highlight={acctRed("process_loss_qty")} />
+          <CalculatedFigure
+            label={`${lossLabel(pmBearingStage)} (kg)`}
+            value={summary.lossPending ? "—" : `${qtyText(summary.processLossKg)} kg`}
+            note={!lossIsCalculated
+              ? (num(egaFromServer) > 0
+                  ? `as saved with this batch (includes ${qtyText(num(egaFromServer))} kg giveaway)`
+                  : "as saved with this batch")
+              : summary.lossPending
+                ? (summary.inputBasis === "none"
+                    ? "worked out once RM taken and FG Actual Kg are both entered"
+                    : "worked out once FG Actual Kg is entered")
+                : "worked out: RM taken less FG, returned material, off-grade, QC sample and wastage"}
+          />
           <div>
-            <FormLabel>Process Loss %</FormLabel>
+            <FormLabel>{lossLabel(pmBearingStage)} %</FormLabel>
             <div className={`${inputCls} bg-[var(--surface-subtle)] flex items-center`}>
               {processLossPct != null ? `${processLossPct.toFixed(2)}%` : "—"}
             </div>
           </div>
         </div>
+        {summary.overKg > 0 ? (
+          <p role="status" className="mt-1.5 text-[11px] px-2 py-1 rounded border bg-[#fff7e6] border-[#f0d099] text-[#8a5e10]">
+            FG and the other figures add up to {qtyText(summary.overKg)} kg more than the RM taken, so
+            there is no loss to show. Check RM taken, FG and returned material — this does not stop the save.
+          </p>
+        ) : null}
         <div className="mt-3">
           <FormText
             label="Process Loss Remark"
@@ -6952,26 +6921,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
             placeholder="Reason / note for the process loss (optional)"
           />
         </div>
-
-        {/* Extra Giveaway (EGA) — R11/C7: packing stages only.
-            Consolidated capture (operator-stated): per-RM attribution is
-            unknowable post-run, so the dropdown is removed and the qty
-            posts as a single sentinel row to the server. */}
-        {pmBearingStage ? (
-          <>
-            <SubsectionLabel className="mt-4">Extra Giveaway (EGA)</SubsectionLabel>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <FormNumber label="Qty (kg)" value={extraGiveawayQty} onChange={setExtraGiveawayQty} disabled={inputsDisabled} highlight={acctRed("extra_give_away_qty")} />
-            </div>
-            <p className="mt-1 text-[10px] text-[var(--text-muted)] italic">
-              Consolidated across RM articles — per-material attribution isn&apos;t captured.
-            </p>
-          </>
-        ) : (
-          <p className="mt-4 text-[11px] text-[var(--text-muted)] italic">
-            EGA only on packing stages.
-          </p>
-        )}
 
         {/* Dispatch to the next stage.
             This field is the decision the removed Close Batch modal used to
@@ -6999,50 +6948,8 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
           </>
         ) : null}
 
-        {/* Balance override for admins and floor managers. Rendered regardless
-            of the current balance state so it is discoverable before the save
-            that gets blocked, rather than only after. Needs a reason, which
-            the server records on the card's Remarks. */}
-        {canOverrideBalance ? (
-          <div className="mt-3">
-            <label className="flex items-start gap-2 text-[11px] text-[var(--text-secondary)]">
-              <input
-                type="checkbox"
-                className="accent-[var(--aws-orange)] w-4 h-4 mt-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                checked={allowUnbalanced}
-                onChange={(e) => setAllowUnbalanced(e.target.checked)}
-                disabled={inputsDisabled}
-              />
-              <span>
-                Complete even if it doesn&apos;t balance
-                <span className="block text-[10px] text-[var(--text-muted)] italic">
-                  Admins and floor managers. The batch closes and dispatches
-                  downstream; your reason and how far off it was are recorded in
-                  the job card&apos;s Remarks.
-                </span>
-              </span>
-            </label>
-            {allowUnbalanced ? (
-              <label className="mt-2 block">
-                <span className="block text-[11px] font-semibold text-[var(--text-primary)] mb-1">
-                  Reason <span className="text-[var(--aws-error)]">*</span>
-                </span>
-                <input
-                  value={overrideReason}
-                  onChange={(e) => setOverrideReason(e.target.value)}
-                  disabled={inputsDisabled}
-                  placeholder={`Why it can be completed anyway (at least ${MIN_REASON_LEN} characters)`}
-                  className="w-full h-9 px-2 text-[16px] sm:text-[13px] rounded-[2px] bg-white border border-[var(--aws-border-strong)] outline-none focus:border-[#9a393e] focus:shadow-[0_0_0_1px_#9a393e] disabled:opacity-50"
-                />
-                {overrideReason.trim() !== "" && cleanReason(overrideReason) == null ? (
-                  <span className="block mt-1 text-[10px] text-[var(--aws-error)]">
-                    At least {MIN_REASON_LEN} characters.
-                  </span>
-                ) : null}
-              </label>
-            ) : null}
-          </div>
-        ) : null}
+        {/* No "complete even if it doesn't balance" tick any more: a mismatch
+            never stops a batch or a job card (21 Dec 2026). */}
       </Panel>
 
       {/* ── Balance Material ────────────────────────────────────────────── */}
@@ -7254,6 +7161,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
         selectedBatchId={selectedBatchId}
         detail={detail}
         onReload={reloadAll}
+        packing={pmBearingStage}
       />
 
       <FormFooter
@@ -7268,24 +7176,23 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
         // now the last step and is what completes the batch — see the
         // completion call at the end of the save handler, which posts
         // complete_batch to the same /outputs endpoint once the
-        // accounting summary has established the authoritative
-        // is_balanced. One action, one transaction, no way to record a
+        // accounting summary is stored. One action, no way to record a
         // batch's output and then forget to close it.
       />
     </form>
   );
 }
 
-// R11/C7 — `isFinalStageJc` was retired; EGA now keys on the PM-bearing
-// stage check (`isPmStageJc`) so non-final packing stages also accept
-// extra-giveaway entries, and final non-packing stages don't.
+// R11/C7 — `isFinalStageJc` was retired; the PM-bearing stage check
+// (`isPmStageJc`) decides which stages are packing stages. On those the loss
+// figure reads "Process Loss + Giveaway" (lib/job-card-calculated lossLabel).
 
 // ── C5: Accounting Summary card + variance chip ──────────────────────────
 //
-// SummaryCard mirrors the server's R9 persisted summary row (process_loss_pct,
-// invisible_loss_pct, total_loss_pct, other_loss_pct, rejection / off-grade
-// pct, balance_difference qty + %, is_balanced). When unbalanced beyond the
-// 0.5 % tolerance, a red banner urges the operator to resolve before closing.
+// SummaryCard shows the batch's figures: RM taken, FG output, the loss (process
+// loss, wastage and giveaway as one figure), off-grade, and whether the figures
+// tally. A mismatch beyond the BOM's tolerance is shown in AMBER with a note —
+// it is information, not a stop: since 21 Dec 2026 nothing is refused for it.
 //
 // Responsive: single column on mobile (< sm), two columns at sm:, three at lg:.
 // Status banner spans the full grid on every viewport.
@@ -7293,7 +7200,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
 /** One RM/PM line of the Accounting Summary table.
  *
  *  Only these four measures exist per material; everything else on the summary
- *  (FG output, process loss, EGA, the percentages, the balance verdict) is a
+ *  (FG output, the loss, the percentages, the balance verdict) is a
  *  batch-level scalar and is rowspan'd across the rows rather than repeated,
  *  which also avoids implying a PM line contributed to a mass loss it is
  *  explicitly excluded from (see SummaryCardData.rmConsumedKg).
@@ -7324,47 +7231,37 @@ type MaterialSummaryRow = {
 type AdditiveSummaryRow = { key: string; name: string; qty: number };
 
 type SummaryCardData = {
-  /** RM consumption mass (kg). Prefers canonical (rm_issued +
-   *  carried_in) when the indent flow ran; falls back to sum of typed
-   *  RM consumption_lines when the operator entered values directly.
-   *  PM rows are NEVER counted — they're packaging, not RM-to-FG mass.
-   *  Drives the "RM Consumed" KV and the balance-difference denominator. */
+  /** RM taken (kg) — shown as "RM Taken"; the field keeps its old name.
+   *  Prefers canonical (rm_issued + carried_in) when the indent flow ran;
+   *  falls back to sum of typed RM consumption_lines when the operator
+   *  entered values directly. PM rows are NEVER counted — they're
+   *  packaging, not RM-to-FG mass. Also the balance-difference denominator. */
   rmConsumedKg: number;
   fgOutKg: number;
-  /** EGA qty (kg).  Operator's typed value when present, otherwise
-   *  reconstructed from the server's ega_loss_pct × total_input fallback.
-   *  Mirrors the egaAbsKg value used by the conservation identity so the
-   *  card and the balance check stay in lock-step. */
-  egaKg: number;
   /** Additives consumption total (kg).  Display-only — flagged in the
    *  summary as a "data-keeping" loss bucket that does NOT feed the
    *  conservation identity (additives are 100 % consumed by intent, so
    *  they would otherwise create artificial imbalance). */
   additivesKg: number;
+  /** The loss as ONE figure (kg): process loss + wastage + any giveaway.
+   *  Worked out for a batch that can still change (RM taken less what came
+   *  out); as saved for a closed one. There is no separate EGA figure. */
   lossKg: number;
   balTotal: number;
   offgradeTotal: number;
   ctrlSample: number;
+  /** lossKg as a share of FG output. */
   processLossPct: number | null;
-  /** EGA Loss % anchored on FG output. Server emits ega_loss_pct
-   *  against total_input; we prefer the server value when present,
-   *  otherwise reconstruct on FG-output basis to match the rest of
-   *  the local preview. */
-  egaLossPct: number | null;
-  invisibleLossPct: number | null;
+  /** Loss + off-grade as a share of FG output. */
   totalLossPct: number | null;
   offgradePct: number | null;
   balanceDiff: number | null;
   balanceDiffPct: number | null;
+  /** Whether the figures tally within the BOM's tolerance. Colour only —
+   *  false shows in amber; it stops nothing (21 Dec 2026). */
   isBalanced: boolean | null;
-  /** Closure tolerance (%-units). Server stores 0.001 = 0.1 %; we
-   *  surface it as a number like 0.10 so the SummaryCard can render
-   *  "Tolerance: 0.10 %" alongside Is Balanced. */
+  /** The BOM's tolerance (%-units; the server stores a fraction). */
   tolerancePct: number;
-  /** How far off (kg) still counts as balanced for this input — the
-   *  server's rule (job-card-balance.ts); null when there's no difference
-   *  to judge. Shown beside "Not balanced" so the gap is plain. */
-  allowedKg: number | null;
   /** Which input source the balance check is using. "indent" =
    *  canonical rm_issued + carried_in. "consumption" = operator-typed
    *  sum of RM consumption_lines (fallback when no indent). "none" =
@@ -7391,8 +7288,8 @@ function fmtBatchDate(d: string | null | undefined): string {
 //
 // WHY ROWSPAN RATHER THAN REPEATING THE VALUE
 // Only four of these measures exist per material — consumed, returned
-// (balance), off-grade and control sample. FG output, process loss, EGA, the
-// additive total, the five percentages and the balance verdict are properties of
+// (balance), off-grade and control sample. FG output, the loss, the additive
+// total, the three percentages and the balance verdict are properties of
 // the BATCH. Repeating a batch figure on every material row would read as though
 // each material contributed that amount, which is wrong in general and
 // especially wrong for PM: packaging is explicitly excluded from the mass
@@ -7402,15 +7299,17 @@ function fmtBatchDate(d: string | null | undefined): string {
 // Rows after the first legitimately contain FEWER <td>s — the spanned cells from
 // row 0 already occupy those grid slots. That is how rowspan works; it is not a
 // missing cell.
-function SummaryTable({ summary, rows, additives }:
+function SummaryTable({ summary, rows, additives, packing }:
                       { summary: SummaryCardData; rows: MaterialSummaryRow[];
-                        additives: AdditiveSummaryRow[] }) {
+                        additives: AdditiveSummaryRow[]; packing: boolean }) {
   // Batch-level cells span BOTH blocks — the RM/PM rows and the additive rows
   // beneath them — because they describe the batch, not any one line.
   const n = rows.length + additives.length;
+  // One loss figure: on a packing stage it is loss and giveaway together.
+  const lossTitle = lossLabel(packing);
   const th = "py-1.5 px-2 font-medium text-left whitespace-nowrap";
   const td = "py-1.5 px-2 whitespace-nowrap align-top";
-  // Sixteen nowrap columns never fold into a phone, so below md this renders
+  // Thirteen nowrap columns never fold into a phone, so below md this renders
   // cards instead (the phone block below); the table is md and up. The pinned
   // Material column (`sticky md:static`) is a leftover of the phone scroller
   // and does nothing from md up. The separator is a box-shadow rather than a
@@ -7439,10 +7338,10 @@ function SummaryTable({ summary, rows, additives }:
   return (
     <div className="mb-3">
       {/* Phone: the batch's figures as a grid, then one card per material with
-          the four figures that are its own — sixteen columns scrolled sideways
-          on a 360 px screen (2026-10-26). md and up keep the table below. */}
+          the four figures that are its own — the table's columns scrolled
+          sideways on a 360 px screen (2026-10-26). md and up keep the table below. */}
       <div className="md:hidden space-y-3">
-        <SummaryGrid summary={summary} />
+        <SummaryGrid summary={summary} packing={packing} />
         <ul role="list" className="space-y-2" aria-label="Accounting summary per material">
           {rows.map((m) => (
             <li key={m.key} role="listitem" className="rounded border border-[#e5e7eb] px-3 py-2">
@@ -7453,7 +7352,7 @@ function SummaryTable({ summary, rows, additives }:
                 </span>
               </div>
               <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-                {([["Consumed", m.consumed], ["Returned", m.balance], ["Off-grade", m.offgrade], ["Control sample", m.ctrlSample]] as const)
+                {([["Taken", m.consumed], ["Returned", m.balance], ["Off-grade", m.offgrade], ["Control sample", m.ctrlSample]] as const)
                   .map(([label, v]) => (
                     <div key={label} className="min-w-0">
                       <dt className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">{label}</dt>
@@ -7482,17 +7381,14 @@ function SummaryTable({ summary, rows, additives }:
           <thead>
             <tr className="text-[10px] uppercase tracking-wide text-[var(--text-muted)] border-b border-[var(--aws-border)]">
               <th scope="col" className={`${th} ${pinned} ${pinTrack} z-20 bg-white`}>Material</th>
-              <th scope="col" className={th}>RM Consumed</th>
+              <th scope="col" className={th}>RM Taken</th>
               <th scope="col" className={th}>FG Output</th>
-              <th scope="col" className={th}>Process Loss</th>
-              <th scope="col" className={th}>Extra Giveaway (EGA)</th>
+              <th scope="col" className={th}>{lossTitle}</th>
               <th scope="col" className={th}>Balance Material</th>
               <th scope="col" className={th}>Off-grade Total</th>
               <th scope="col" className={th}>Control Sample</th>
               <th scope="col" className={th}>Additives</th>
-              <th scope="col" className={th}>Process Loss %</th>
-              <th scope="col" className={th}>EGA Loss %</th>
-              <th scope="col" className={th}>PL+EGA Loss %</th>
+              <th scope="col" className={th}>{lossTitle} %</th>
               <th scope="col" className={th}>Off-grade %</th>
               <th scope="col" className={th}>Total Loss %</th>
               <th scope="col" className={th}>Is Balanced</th>
@@ -7513,15 +7409,12 @@ function SummaryTable({ summary, rows, additives }:
                 <td className={td}>{qty(m.consumed, m.uom)}</td>
                 {i === 0 ? <td className={spanCell} rowSpan={n}>{kg(summary.fgOutKg)}</td> : null}
                 {i === 0 ? <td className={spanCell} rowSpan={n}>{kg(summary.lossKg)}</td> : null}
-                {i === 0 ? <td className={spanCell} rowSpan={n}>{kg(summary.egaKg)}</td> : null}
                 <td className={td}>{qty(m.balance, m.uom)}</td>
                 <td className={td}>{qty(m.offgrade, m.uom)}</td>
                 <td className={td}>{qty(m.ctrlSample, m.uom)}</td>
                 {/* per-row now: each additive has its own row beneath */}
                 <td className={td}><span className="text-[var(--text-muted)]">—</span></td>
-                {i === 0 ? <td className={spanCell} rowSpan={n}>{lossPctChip(summary.processLossPct, 1.5)}</td> : null}
-                {i === 0 ? <td className={spanCell} rowSpan={n}>{lossPctChip(summary.egaLossPct, 1.0)}</td> : null}
-                {i === 0 ? <td className={spanCell} rowSpan={n}>{lossPctChip(summary.invisibleLossPct, 2.5)}</td> : null}
+                {i === 0 ? <td className={spanCell} rowSpan={n}>{lossPctChip(summary.processLossPct, lossPctLimit(packing))}</td> : null}
                 {i === 0 ? <td className={spanCell} rowSpan={n}>{lossPctChip(summary.offgradePct, 1.0)}</td> : null}
                 {i === 0 ? <td className={spanCell} rowSpan={n}>{lossPctChip(summary.totalLossPct, 3.0)}</td> : null}
                 {i === 0 ? (
@@ -7529,13 +7422,14 @@ function SummaryTable({ summary, rows, additives }:
                     {summary.isBalanced == null ? (
                       <span className="text-[var(--text-muted)]">—</span>
                     ) : (
-                      <span className={summary.isBalanced ? "text-[#1d8102] font-semibold" : "text-[#b1361e] font-semibold"}>
-                        {summary.isBalanced ? "✓ Balanced" : "✗ Not balanced"}
+                      // A mismatch is amber, not red: it is shown, it stops nothing.
+                      <span className={summary.isBalanced ? "text-[#1d8102] font-semibold" : `${MISMATCH_TEXT} font-semibold`}>
+                        {summary.isBalanced ? "✓ Balanced" : "⚠ Mismatch"}
                       </span>
                     )}
-                    {summary.isBalanced === false && summary.balanceDiff != null && summary.allowedKg != null ? (
-                      <span className="block text-[10px] font-normal text-[#b1361e] mt-0.5">
-                        Off by {Math.abs(summary.balanceDiff).toFixed(3)} kg · {summary.allowedKg.toFixed(3)} kg allowed
+                    {summary.isBalanced === false && summary.balanceDiff != null ? (
+                      <span className={`block text-[10px] font-normal ${MISMATCH_TEXT} mt-0.5`}>
+                        {mismatchText(summary.balanceDiff)}
                       </span>
                     ) : null}
                   </td>
@@ -7545,7 +7439,7 @@ function SummaryTable({ summary, rows, additives }:
                     {summary.balanceDiff == null ? (
                       <span className="text-[var(--text-muted)]">—</span>
                     ) : (
-                      <span className={summary.isBalanced === false ? "text-[#b1361e] font-semibold" : ""}>
+                      <span className={summary.isBalanced === false ? `${MISMATCH_TEXT} font-semibold` : ""}>
                         {kg(summary.balanceDiff)}
                         {summary.balanceDiffPct != null ? (
                           <span className="text-[10px] text-[var(--text-muted)] ml-1">
@@ -7589,27 +7483,30 @@ function SummaryTable({ summary, rows, additives }:
   );
 }
 
-function SummaryGrid({ summary, materialRows, additiveRows }:
+function SummaryGrid({ summary, materialRows, additiveRows, packing }:
                      { summary: SummaryCardData; materialRows?: MaterialSummaryRow[];
-                       additiveRows?: AdditiveSummaryRow[] }) {
+                       additiveRows?: AdditiveSummaryRow[];
+                       /** A packing stage: the loss figure is loss and giveaway together. */
+                       packing: boolean }) {
   // Per-material table when the breakdown is available (the TOTAL roll-up);
   // the KV layout below still serves each per-batch collapsible, whose
   // per-material state does not exist in the form.
   if (materialRows && materialRows.length > 0) {
     return <SummaryTable summary={summary} rows={materialRows}
-                         additives={additiveRows ?? []} />;
+                         additives={additiveRows ?? []} packing={packing} />;
   }
+  const lossTitle = lossLabel(packing);
   return (
     <>
-      <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8 gap-x-3 sm:gap-x-4 gap-y-3 mb-3">
-        <KV label="RM Consumed"
+      <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-x-3 sm:gap-x-4 gap-y-3 mb-3">
+        <KV label="RM Taken"
             value={<span><span>{fmtNum(summary.rmConsumedKg)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>} />
         <KV label="FG Output"
             value={<span><span>{fmtNum(summary.fgOutKg)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>} />
         <KV
           label={
             <span className="block leading-tight">
-              Process Loss
+              {lossTitle}
               <span className="block text-[8px] normal-case font-normal text-[var(--text-muted)] tracking-normal mt-0">
                 incl. wastage
               </span>
@@ -7617,8 +7514,6 @@ function SummaryGrid({ summary, materialRows, additiveRows }:
           }
           value={<span><span>{fmtNum(summary.lossKg)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>}
         />
-        <KV label="Extra Giveaway (EGA)"
-            value={<span><span>{fmtNum(summary.egaKg)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>} />
         <KV label="Balance Material"
             value={<span><span>{fmtNum(summary.balTotal)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>} />
         <KV label="Off-grade Total"
@@ -7637,10 +7532,8 @@ function SummaryGrid({ summary, materialRows, additiveRows }:
           value={<span><span>{fmtNum(summary.additivesKg)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>}
         />
       </dl>
-      <dl className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-x-3 sm:gap-x-4 gap-y-3 pt-3 border-t border-[var(--aws-border)]">
-        <KV label="Process Loss %"      value={lossPctChip(summary.processLossPct, 1.5)} />
-        <KV label="EGA Loss %"          value={lossPctChip(summary.egaLossPct,     1.0)} />
-        <KV label="PL+EGA Loss %"       value={lossPctChip(summary.invisibleLossPct, 2.5)} />
+      <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 sm:gap-x-4 gap-y-3 pt-3 border-t border-[var(--aws-border)]">
+        <KV label={`${lossTitle} %`}    value={lossPctChip(summary.processLossPct, lossPctLimit(packing))} />
         <KV label="Off-grade %"         value={lossPctChip(summary.offgradePct,    1.0)} />
         <KV label="Total Loss %"        value={lossPctChip(summary.totalLossPct,   3.0)} />
       </dl>
@@ -7657,7 +7550,10 @@ function AccountingSummaryCard({
   selectedBatchId,
   detail,
   onReload,
+  packing,
 }: {
+  /** A packing stage: loss and giveaway read as one figure. */
+  packing: boolean;
   /** Live summary for the currently-selected batch (reflects unsaved
    *  form edits). Retained for backwards-compat with the legacy single-
    *  summary header chip; the new layout reads from totalSummary instead. */
@@ -7688,9 +7584,11 @@ function AccountingSummaryCard({
   const unbalanced = totalSummary.isBalanced === false;
   const balanceDiffAbs = totalSummary.balanceDiff != null ? Math.abs(totalSummary.balanceDiff) : 0;
 
-  // Render the headline IS BALANCED chip with a tick / cross glyph.
+  // Render the headline IS BALANCED chip with a tick / warning glyph.
   // R10 — driven by totalSummary (across all batches), not the
   // previously-passed `summary` (which was selected-batch only).
+  // A mismatch is amber with a warning triangle, not a red cross: it is
+  // shown, it stops nothing.
   const renderBalancedChip = (s: SummaryCardData) =>
     s.isBalanced == null ? (
       <span className="text-[var(--text-muted)]">—</span>
@@ -7702,11 +7600,11 @@ function AccountingSummaryCard({
         Balanced
       </span>
     ) : (
-      <span className="inline-flex items-center gap-1 text-[var(--aws-error)] font-semibold">
+      <span className={`inline-flex items-center gap-1 ${MISMATCH_TEXT} font-semibold`}>
         <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="currentColor">
-          <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+          <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z" />
         </svg>
-        Not balanced
+        Mismatch
       </span>
     );
 
@@ -7723,7 +7621,7 @@ function AccountingSummaryCard({
               </span>
             )
             : (
-              <span className={unbalancedForHeader ? "text-[var(--aws-error)] font-semibold" : ""}>
+              <span className={unbalancedForHeader ? `${MISMATCH_TEXT} font-semibold` : ""}>
                 {s.balanceDiff.toFixed(2)} kg
                 {s.balanceDiffPct != null ? (
                   <span className="text-[var(--text-muted)] ml-1 font-normal">
@@ -7740,30 +7638,35 @@ function AccountingSummaryCard({
   return (
     <Panel title="Accounting Summary">
       {unbalanced ? (
+        // role="status", not "alert": a mismatch is worth seeing, but it no
+        // longer stops the batch or the card from closing.
         <div
-          role="alert"
+          role="status"
           className={[
             "mb-3 rounded-md border px-3 py-2 sm:px-4 sm:py-3",
-            "bg-[#fdf3f1] border-[#f0c7be] text-[#b1361e]",
+            MISMATCH_BOX,
             "text-[13px]",
           ].join(" ")}
         >
           <span className="font-semibold">
-            Total unbalanced by {balanceDiffAbs.toFixed(2)} kg
+            The figures don&apos;t tally by {balanceDiffAbs.toFixed(2)} kg
           </span>
           {totalSummary.balanceDiffPct != null ? (
             <span className="ml-1">({totalSummary.balanceDiffPct.toFixed(2)}%)</span>
           ) : null}
-          <span className="ml-1">— resolve before closing this job card.</span>
+          <span className="ml-1">
+            {totalSummary.balanceDiff != null ? `— ${mismatchText(totalSummary.balanceDiff)}. ` : "— "}
+            The batch and the job card can still be closed.
+          </span>
         </div>
       ) : null}
 
       {/* ── Batchwise output + controls (R13) — the batch status, Open/Close
-          buttons, close modal, and the per-batch produced / RM / EGA table,
+          buttons, close modal, and the per-batch produced / RM / loss table,
           moved here from the former top-of-page band. BatchBand owns the
           /batches fetch and the /batches/open + /batches/{id}/close wiring. */}
       <div className="mb-3 pb-3 border-b border-[var(--aws-border)]">
-        <BatchBand detail={detail} onReload={onReload} />
+        <BatchBand detail={detail} onReload={onReload} packing={packing} />
       </div>
 
       {/* ── TOTAL roll-up (R10) — always visible, non-collapsible.
@@ -7776,7 +7679,8 @@ function AccountingSummaryCard({
           {perBatchSummaries.length === 1 ? "batch" : "batches"}
         </div>
         {renderHeadlines(totalSummary, unbalanced)}
-        <SummaryGrid summary={totalSummary} materialRows={materialRows} additiveRows={additiveRows} />
+        <SummaryGrid summary={totalSummary} materialRows={materialRows}
+                     additiveRows={additiveRows} packing={packing} />
       </div>
 
       {/* ── Per-batch collapsible sections (R10).  Each batch's saved
@@ -7814,23 +7718,23 @@ function AccountingSummaryCard({
                     "ml-auto max-md:shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded",
                     bs.isBalanced
                       ? "bg-[#eaf6ed] text-[#1d8102]"
-                      : "bg-[#fdf3f1] text-[#b1361e]",
+                      : "bg-[#fff8e6] text-[#664d03]",
                   ].join(" ")}
-                  title={!bs.isBalanced && bs.balanceDiff != null && bs.allowedKg != null
-                    ? `Off by ${Math.abs(bs.balanceDiff).toFixed(3)} kg · ${bs.allowedKg.toFixed(3)} kg allowed`
+                  title={!bs.isBalanced && bs.balanceDiff != null
+                    ? mismatchText(bs.balanceDiff)
                     : undefined}
                 >
                   {bs.isBalanced
                     ? "Balanced"
                     : bs.balanceDiff != null
-                      ? `Not balanced · off by ${Math.abs(bs.balanceDiff).toFixed(3)} kg`
-                      : "Not balanced"}
+                      ? `Mismatch · ${Math.abs(bs.balanceDiff).toFixed(3)} kg`
+                      : "Mismatch"}
                 </span>
               ) : null}
             </summary>
             <div className="px-3 pb-3 pt-2 border-t border-[var(--aws-border)]">
               {renderHeadlines(bs, batchUnbalanced)}
-              <SummaryGrid summary={bs} />
+              <SummaryGrid summary={bs} packing={packing} />
             </div>
           </details>
         );
@@ -7983,9 +7887,30 @@ function pctOrDash(v: number | null | undefined): string {
   return `${v.toFixed(2)}%`;
 }
 
+// A mismatch is shown in amber. It is information only: since 21 Dec 2026
+// nothing — saving, closing a batch, completing the card — waits for the
+// figures to tally.
+const MISMATCH_TEXT = "text-[var(--aws-warning,#8a5e10)]";
+const MISMATCH_BOX = "bg-[#fff8e6] border-[#ffe69c] text-[#664d03]";
+
+/** Which way the figures are out, in plain words.
+ *  `diff` = RM taken − everything accounted for. */
+function mismatchText(diff: number): string {
+  const by = Math.abs(diff).toFixed(3);
+  return diff < 0
+    ? `${by} kg more came out than RM taken`
+    : `${by} kg of RM taken is not accounted for`;
+}
+
+/** Loss % above this reads red. A packing stage carries giveaway in the same
+ *  figure, so its limit is the old loss (1.5) + giveaway (1.0) together. */
+function lossPctLimit(packing: boolean): number {
+  return packing ? 2.5 : 1.5;
+}
+
 // Threshold-aware loss-pct chip. Returns a coloured / bold span when
 // the value exceeds `threshold`, plain text otherwise. Display-only —
-// the /complete closure gate uses is_balanced, not these thresholds.
+// nothing is blocked on these thresholds.
 //
 // Caller passes the threshold in %-units (e.g. 1.5 for "1.5 %"); rule
 // is strict-greater-than so a value sitting AT the threshold stays

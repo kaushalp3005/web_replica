@@ -10,9 +10,13 @@
 //
 // The lines and their names come from the server — "<article> · WIP · <short
 // forms>" — and cannot be typed or added here. Saving stores the breakdown
-// (PUT …/output-lines) and hands the totals to the section, which puts them in
-// Process Loss and (when the last step makes the card's output) FG Actual Kg; the
-// ordinary Save on the page then stores those as before.
+// (PUT …/output-lines) and hands the totals to the section, which puts the last
+// step's output in FG Actual Kg (when that step makes the card's output); the
+// ordinary Save on the page then stores it as before.
+//
+// The loss typed per process is a record of WHERE the loss happened. It does not
+// fill the card's Process Loss: since 21 Dec 2026 that figure is worked out from
+// RM taken less everything that came out (lib/job-card-calculated).
 //
 // Nothing is shown for a card whose process makes no SFG (a packing card).
 
@@ -63,7 +67,8 @@ export function OutputBreakdown({
   fgFromBoxes: boolean;
   /** Changes when the page reloads the job card. */
   reloadKey?: unknown;
-  /** After a save: the totals to put in Process Loss / FG Actual Kg. */
+  /** After a save: the saved totals. The page puts the FG figure in FG Actual Kg;
+   *  the loss total is a record only (the card's loss is calculated). */
   onApplied: (totals: OutputTotals) => void;
 }) {
   const [data, setData] = useState<Payload | null>(null);
@@ -147,8 +152,12 @@ export function OutputBreakdown({
       setData(body);
       setDraft(Object.fromEntries(body.lines.map((l) => [l.sfg_name, { kg: text(l.sfg_kg), loss: text(l.process_loss_kg) }])));
       onApplied(body.totals);
-      const fgNote = body.totals.fg_kg != null && !fgFromBoxes ? ` and FG Actual Kg ${fmt(body.totals.fg_kg)} kg` : "";
-      setMsg({ kind: "ok", text: `Saved. Process Loss is now ${fmt(body.totals.loss_kg)} kg${fgNote} — press Save on the job card to keep them.` });
+      // Only the FG figure goes to the card's own fields. The loss noted here
+      // is kept with the breakdown; the card's loss is worked out from RM taken.
+      const fgNote = body.totals.fg_kg != null && !fgFromBoxes
+        ? ` FG Actual Kg is now ${fmt(body.totals.fg_kg)} kg — press Save on the job card to keep it.`
+        : "";
+      setMsg({ kind: "ok", text: `Saved.${fgNote}` });
     } catch (e) {
       setMsg({ kind: "err", text: friendlyApiError(e) });
     } finally {
@@ -163,6 +172,7 @@ export function OutputBreakdown({
           <div className="text-[12px] font-semibold text-[var(--text-primary)]">SFG output and process loss, by process</div>
           <div className="text-[11px] text-[var(--text-muted)]">
             One line per SFG this job card makes. The names are set by rule (article + process short form).
+            The loss typed here is a note of where it happened; the job card&apos;s own loss is worked out from RM taken.
           </div>
         </div>
         <button
@@ -227,7 +237,7 @@ export function OutputBreakdown({
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[var(--aws-border)] bg-[var(--surface-subtle)] px-3 py-2 text-[12px]">
-        <span>Total process loss: <strong className="font-mono">{fmt(lossTotal)} kg</strong></span>
+        <span>Loss noted by process: <strong className="font-mono">{fmt(lossTotal)} kg</strong></span>
         {finals.length > 0 ? (
           <span>
             Output of the last step: <strong className="font-mono">{fmt(fgTotal)} kg</strong>

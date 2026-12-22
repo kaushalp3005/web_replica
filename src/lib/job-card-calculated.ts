@@ -71,3 +71,40 @@ export function boxedFg(byBatch: readonly BatchBoxes[], batchId: number | null):
   if (!e || !(e.boxes > 0)) return null;
   return { kg: round3(Number(e.net_kg) || 0), boxes: e.boxes };
 }
+
+/**
+ * Process loss, worked out instead of typed (decided 2026-12-21).
+ *
+ * Operators typed Process Loss — and on packing stages Extra Giveaway — as
+ * exactly what was left over: the RM taken, less the FG and everything else
+ * that came out (off-grade, wastage, the QC sample, what went back to the
+ * store). That is a subtraction, so the form does it. On a packing stage the
+ * one figure holds the giveaway too: weights alone can't tell loss from
+ * giveaway, so they are shown merged (`lossLabel`).
+ *
+ * `lossKg` is null while there is nothing to work it out from (no RM taken, or
+ * no FG yet). `overKg` is how much MORE is accounted for than was taken — the
+ * one mismatch a loss can't absorb, since a loss is never negative; 0 when the
+ * figures tally. Under half a gram either way counts as nothing (the box
+ * rule), and the result keeps micro-kg precision so that taken − FG − other −
+ * loss comes back to zero on the server instead of a rounding crumb.
+ */
+export function calculatedLoss(opts: {
+  takenKg: number | null | undefined;
+  fgKg: number | null | undefined;
+  /** Off-grade + wastage + QC sample + returned to store, in kg. */
+  otherOutKg: number | null | undefined;
+}): { lossKg: number | null; overKg: number } {
+  const taken = Number(opts.takenKg) || 0;
+  const fg = Number(opts.fgKg) || 0;
+  const other = Number(opts.otherOutKg) || 0;
+  if (!(taken > 0) || !(fg > 0)) return { lossKg: null, overKg: 0 };
+  const gap = Math.round((taken - fg - other) * 1e6) / 1e6;
+  if (Math.abs(gap) < 0.0005) return { lossKg: 0, overKg: 0 };
+  return gap > 0 ? { lossKg: gap, overKg: 0 } : { lossKg: 0, overKg: -gap };
+}
+
+/** What the calculated figure is called: on a packing stage it holds the giveaway too. */
+export function lossLabel(packingStage: boolean): string {
+  return packingStage ? "Process Loss + Giveaway" : "Process Loss";
+}

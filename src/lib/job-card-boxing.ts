@@ -8,9 +8,9 @@
 // has accounted yet — so the decision lives here, once, as a pure function.
 //
 // THIS DOES NOT COMPLETE ANYTHING. It only decides whether to offer the button.
-// PUT …/job-cards-v2/{id}/complete keeps its own gates (open shift, open batch,
-// unbalanced accounting) and is the only thing that can refuse or allow the
-// completion; a "ready" here is a hint, never a verdict.
+// PUT …/job-cards-v2/{id}/complete keeps its own gates (open shift, open batch)
+// and is the only thing that can refuse or allow the completion; a "ready"
+// here is a hint, never a verdict.
 //
 // Cancelled batches are ignored throughout — a cancelled batch accounted for
 // nothing and will never be boxed, so counting it would leave the job card

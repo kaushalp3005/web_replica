@@ -101,18 +101,18 @@ export function friendlyApiError(raw: unknown): string {
       return compose("complete", "an active shift segment is still running. Stop the shift before completing.");
     case "open_segment_exists":
       return compose("start a new shift", "an earlier shift segment is still open. Stop it first.");
+    // The server stopped refusing on figures that don't tally on 21 Dec 2026.
+    // These codes can only come from a server that has not had that update
+    // yet, so the message says so instead of sending the operator to fix
+    // figures or to look for a "complete anyway" tick that is gone.
     case "unbalanced":
     case "batch_unbalanced":
-      return compose(
-        "complete",
-        "it doesn't balance within the allowed amount. Correct the figures in Accounting, or an admin or floor manager can complete it anyway with a reason.",
-      );
     case "override_reason_required":
-      return fromBackend || "Type a reason (at least 5 characters) for completing it although it doesn't balance.";
+      return "The server refused because the figures don't tally. It is still on the older version that checks this — your figures are saved; ask for the server update, then save again to complete.";
     case "no_accounting":
       return compose(
         "complete",
-        "no accounting summary has been saved yet. Click Save Output / Edit Batch first so the balance check has data to work with.",
+        "no accounting summary has been saved yet. Click Save Output / Edit Batch first.",
       );
     case "accounting_save_failed":
       return `Accounting summary save failed${fromBackend ? ` — ${fromBackend}` : ""}. Retry Save Output before completing.`;
@@ -137,7 +137,7 @@ export function friendlyApiError(raw: unknown): string {
     case "batch_not_open":
       return compose(
         "save against this batch",
-        `status is '${detail.status ?? "?"}', not open. Admin users can tick the override checkbox to edit a closed batch.`,
+        `status is '${detail.status ?? "?"}', not open. The production head can tick "edit closed batch" to change it.`,
       );
     case "batch_not_found":
       return compose("save", "batch not found. The selected batch may have been removed or cancelled.");
@@ -153,8 +153,10 @@ export function friendlyApiError(raw: unknown): string {
       return compose("save output", "no batch is open. Click Open Batch first.");
     case "ambiguous_open_batch":
       return compose("save output", "multiple batches are open. Pick one in the batch selector and retry.");
+    // The code keeps its old name; the right moved to the production head
+    // on 21 Dec 2026 (an admin without that role is refused too).
     case "admin_override_forbidden":
-      return "Admin override is restricted to admin-role users.";
+      return fromBackend || "Only the production head can edit a closed batch.";
     case "invalid_produced_qty":
       return `Invalid produced qty${fromBackend ? ` — ${fromBackend}` : "."}`;
     case "yield_unreasonable":
