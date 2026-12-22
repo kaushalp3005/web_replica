@@ -355,8 +355,9 @@ export function cartonSticker(row: CartonLabelData, input: CartonPrintInput): Ca
   const packG = Number(row.pack_size_g);
   let mrpEach: string | null = null;
   let mrpTotal: string | null = null;
-  if (MRP_FORMATS.includes(row.label_format)) {
-    if (row.mrp == null || !(Number(row.mrp) > 0)) throw new Error("This article has no MRP in the carton label master.");
+  // The MRP is optional in the master (22 Dec 2026). Without one these stay
+  // null and the layout leaves its MRP line off; it used to refuse to print.
+  if (MRP_FORMATS.includes(row.label_format) && row.mrp != null && Number(row.mrp) > 0) {
     mrpEach = money(Number(row.mrp));
     mrpTotal = money(Number(row.mrp) * packets);
   }
@@ -532,8 +533,12 @@ export function dmartBrandStickerSvg(s: CartonSticker, measure: Measure, qrSvg: 
   });
   out.push(rule(D.rules[0]));
   out.push(line(s.name, D.name.x, D.name.y, D.name.size));
-  out.push(line("M.R.P. ₹ (Inclusive of all taxes) =", D.mrp.x, D.mrp.y[0], D.mrp.size));
-  out.push(line(`₹ ${s.mrpEach ?? ""} Each x ${s.packets} packets = ₹ ${s.mrpTotal ?? ""}`, D.mrp.x, D.mrp.y[1], D.mrp.size));
+  // No MRP in the master: the two MRP lines are left off (their space stays
+  // empty, so every other line keeps the position of DMART Label.pdf).
+  if (s.mrpEach != null && s.mrpTotal != null) {
+    out.push(line("M.R.P. ₹ (Inclusive of all taxes) =", D.mrp.x, D.mrp.y[0], D.mrp.size));
+    out.push(line(`₹ ${s.mrpEach} Each x ${s.packets} packets = ₹ ${s.mrpTotal}`, D.mrp.x, D.mrp.y[1], D.mrp.size));
+  }
   out.push(line(s.netLine, D.net.x, D.net.y, D.net.size));
   out.push(rule(D.rules[1]));
   const hasQr = !!(qrSvg && s.boxId);

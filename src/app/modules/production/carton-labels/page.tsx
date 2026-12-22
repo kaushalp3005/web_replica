@@ -244,8 +244,8 @@ function toInput(d: Draft): { body?: CartonLabelInput; error?: string } {
   if (packets == null || !Number.isInteger(packets) || packets < 1) return { error: "Packets per carton must be a whole number." };
   if (months == null || !Number.isInteger(months) || months < 1 || months > 60) return { error: "Shelf life must be 1 to 60 months." };
   if (mrp != null && !(mrp > 0)) return { error: "MRP must be more than 0." };
+  // A blank MRP is fine on every layout (22 Dec 2026): the sticker prints without it.
   const use = FORMAT_FIELDS[d.label_format];
-  if (use.mrp === "required" && mrp == null) return { error: "This sticker prints the MRP — enter it (per packet)." };
   const t = (v: string) => (v.trim() === "" ? null : v.trim());
   const delmonte = d.label_format === "delmonte";
   if (use.nameLines === 1 && d.name_on_label.trim().includes("\n")) {
@@ -388,7 +388,9 @@ function LabelForm({ editing, initial, customer, canSave, onSaved, onCancel }: {
         <label className={FIELD}>Shelf life (months) — use-by = packing date + this − 1 day
           <input className={INPUT} inputMode="numeric" value={d.shelf_life_months} onChange={(e) => set("shelf_life_months", e.target.value)} />
         </label>
-        <label className={FIELD}>MRP per packet (₹){noMrp ? " — not printed on this layout" : d.label_format === "trent_mrp" ? " — the label prints it × packets" : ""}
+        <label className={FIELD}>MRP per packet (₹){noMrp ? " — not printed on this layout"
+          : d.label_format === "trent_mrp" ? " — optional; the label prints it × packets, or no MRP line when blank"
+          : " — optional; the sticker prints no MRP line when blank"}
           <input className={INPUT} inputMode="decimal" value={d.mrp} onChange={(e) => set("mrp", e.target.value)} />
         </label>
         {generic ? (

@@ -110,7 +110,10 @@ throws("no batch", () => cartonSticker(PUMPKIN, { batchNo: " ", packingYmd: "202
 throws("no date", () => cartonSticker(PUMPKIN, { batchNo: "B1", packingYmd: "", packets: 50 }), "packing date");
 throws("0 packets", () => cartonSticker(PUMPKIN, { batchNo: "B1", packingYmd: "2026-11-28", packets: 0 }), "Packets per carton");
 throws("fractional packets", () => cartonSticker(PUMPKIN, { batchNo: "B1", packingYmd: "2026-11-28", packets: 2.5 }), "Packets per carton");
-throws("DMart brand without MRP", () => cartonSticker({ ...PUMPKIN, mrp: null }, { batchNo: "B1", packingYmd: "2026-11-28", packets: 50 }), "no MRP");
+// The MRP is optional in the master (22 Dec 2026): the sticker prints without it.
+const noMrp = cartonSticker({ ...PUMPKIN, mrp: null }, { batchNo: "B1", packingYmd: "2026-11-28", packets: 50 });
+check("DMart brand without MRP still makes a sticker", [noMrp.mrpEach, noMrp.mrpTotal, noMrp.netLine],
+  [null, null, "Net Weight : 100 g x 50 packets = 5 kg"]);
 throws("imported with a bad EAN", () => cartonSticker({ ...BLUEBERRY, ean_code: "8906064917465" }, { batchNo: "B1", packingYmd: "2026-11-28", packets: 24 }), "EAN");
 
 // ── SVG ──────────────────────────────────────────────────────────────────────
@@ -119,6 +122,11 @@ const measure: Measure = (t, size) => t.length * size * 0.6;
 const art = { fssaiLogo: '<svg viewBox="0 0 1 1"></svg>', handlingIcons: '<svg viewBox="0 0 1 1"></svg>', stackingHeight: '<svg viewBox="0 0 1 1"></svg>' };
 const ps = dmartBrandStickerSvg(p, measure);
 check("square 101.6 mm", ps.includes('width="101.6mm" height="101.6mm"'), true);
+const psNoMrp = dmartBrandStickerSvg(noMrp, measure);
+check("DMart brand without MRP: the two M.R.P. lines are left off, the rest prints",
+  [psNoMrp.includes("M.R.P."), psNoMrp.includes("Each x"), psNoMrp.includes(">HEALTHY CHOICE ROASTED PUMPKIN SEEDS - 100 g<"),
+    psNoMrp.includes(">Net Weight : 100 g x 50 packets = 5 kg<"), psNoMrp.includes(">NON RETAIL CONTAINER<")],
+  [false, false, true, true, true]);
 // DMART Label.pdf, line for line.
 for (const t of [">BATCH NO<", ">PACKAGING DATE<", ">USE BY<", ">B SB28K60150<", ">28/11/2026<", ">27/08/2027<",
   ">HEALTHY CHOICE ROASTED PUMPKIN SEEDS - 100 g<", ">M.R.P. ₹ (Inclusive of all taxes) =<",
@@ -352,7 +360,12 @@ check("the packed-by block carries caption, name, address and licence", ["PROCES
 check("QR top right, where F08's sample has it (81.5 / 6.3 on the 102.6 mm original)",
   tmSvg.includes('<svg x="80.71" y="6.55" width="15.6" height="15.6" '), true);
 check("EAN bars drawn", (tmSvg.match(/<rect x="\d+\.\d+" y="37\.550"/g) ?? []).length, 30);
-throws("Trent MRP without MRP", () => at({ ...FABSTA, mrp: null }, "2026-05-26", 150), "no MRP");
+const tmNoMrp = at({ ...FABSTA, mrp: null }, "2026-05-26", 150, "JE26");
+const tmNoMrpSvg = stickerSvg(tmNoMrp, measure, art, QR);
+check("Trent MRP without MRP: no MRP line or caption, the rest as before",
+  [tmNoMrp.mrpTotal, tmNoMrpSvg.includes("MRP ₹"), tmNoMrpSvg.includes("(inclusive of all taxes)"),
+    tmNoMrpSvg.includes(">(100g x 150 UNITS)<"), tmNoMrpSvg.includes(">BATCH NO.: JE26<")],
+  [null, false, false, true, true]);
 throws("Trent MRP without article no.", () => at({ ...FABSTA, article_no: " " }, "2026-05-26", 150), "article number");
 throws("Trent MRP without its marketer", () => at({ ...FABSTA, marketer_name: null }, "2026-05-26", 150), "marketed-by");
 throws("Trent MRP with a bad EAN", () => at({ ...FABSTA, ean_code: "2050007700006" }, "2026-05-26", 150), "EAN");

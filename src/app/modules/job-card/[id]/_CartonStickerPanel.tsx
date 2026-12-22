@@ -254,7 +254,7 @@ export function CartonStickerPanel({ jobCardId, known = true }: {
             <div><dt className="inline text-[var(--text-secondary)]">Use by: </dt><dd className="inline font-semibold">{useBy || "—"}</dd></div>
             <div className="break-words"><dt className="inline text-[var(--text-secondary)]">Net: </dt><dd className="inline font-semibold">{preview?.net ?? "—"}</dd></div>
             {printsMrp ? (
-              <div className="break-words"><dt className="inline text-[var(--text-secondary)]">MRP: </dt><dd className="inline font-semibold">{preview?.mrp ?? "—"}</dd></div>
+              <div className="break-words"><dt className="inline text-[var(--text-secondary)]">MRP: </dt><dd className="inline font-semibold">{preview?.mrp ?? (label.mrp == null ? "not set — prints without it" : "—")}</dd></div>
             ) : null}
           </dl>
 

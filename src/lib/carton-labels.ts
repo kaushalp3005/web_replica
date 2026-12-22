@@ -61,13 +61,15 @@ const NONE: FormatFields = {
   packer: "none", packerCaption: "none", marketer: "none", importer: "none", nameLines: 1,
 };
 
+// The MRP is optional wherever it is printed (22 Dec 2026): a row saves without
+// one and its sticker leaves the MRP line off. No layout has mrp "required".
 export const FORMAT_FIELDS: Record<LabelFormat, FormatFields> = {
-  dmart_brand: { ...NONE, mrp: "required" },
+  dmart_brand: { ...NONE, mrp: "optional" },
   imported: { ...NONE, ean: "required", origin: "optional", importer: "required" },
   delmonte: { ...NONE, ean: "required", origin: "optional", storage: "optional", packer: "required",
     marketer: "required", importer: "optional", nameLines: 2 },
   apollo: NONE,
-  trent_mrp: { ...NONE, mrp: "required", ean: "required", articleNo: "required", storage: "optional",
+  trent_mrp: { ...NONE, mrp: "optional", ean: "required", articleNo: "required", storage: "optional",
     packer: "required", packerCaption: "optional", marketer: "required", articleNoLabel: "Trent article no." },
   trent_loose: { ...NONE, ean: "required", articleNo: "required", origin: "optional", storage: "optional",
     ingredients: "optional", packer: "required", packerCaption: "optional", articleNoLabel: "Trent article no." },

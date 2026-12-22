@@ -164,8 +164,11 @@ export function trentMrpStickerSvg(s: CartonSticker, measure: Measure, art: Stic
   out.push(t("NET QUANTITY .:", 7.9, 30.75, 6.35, 0.55, 37.5));
   out.push(t(total, 40.6, 30.75, 6.35, 0.6, 61));
   out.push(t(`(${weight(s.packSizeG)} x ${s.packets} UNITS)`, 63.3, 30.75, 6.0, 0.6));
-  out.push(t(`MRP ₹ ${s.mrpTotal ?? ""}`, 6.3, 38.0, 5.82, 0.72, 56));
-  out.push(t("(inclusive of all taxes)", 5.4, 41.4, 2.82, 0.72, 56));
+  // No MRP in the master: the MRP line and its caption are left off.
+  if (s.mrpTotal != null) {
+    out.push(t(`MRP ₹ ${s.mrpTotal}`, 6.3, 38.0, 5.82, 0.72, 56));
+    out.push(t("(inclusive of all taxes)", 5.4, 41.4, 2.82, 0.72, 56));
+  }
   out.push(t(`BATCH NO.: ${s.batchNo}`, 5.6, 46.4, 4.76, 0.79, 55.5));
   out.push(t(`PACKED ON : ${s.packingDate}`, 5.6, 51.2, 4.76, 0.8, 55.5));
   out.push(t(`USE BY : ${s.useBy}`, 5.6, 55.8, 4.76, 0.8, 55.5));
