@@ -704,6 +704,25 @@ function JobCardListingPageBody() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4">
+            {/* Fetches the list again with the filters as they are. Coming back
+                to this page shows the last list from the session cache without
+                fetching, so this is how an operator sees cards that changed
+                since. */}
+            <button
+              type="button"
+              onClick={reload}
+              disabled={loading || dateRangeInvalid}
+              title="Load the job cards again"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 max-md:py-2 text-[12px] border border-[var(--aws-border)] rounded hover:border-[var(--aws-navy)] disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"
+                className={loading ? "animate-spin" : undefined}
+                fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <path d="M21 3v6h-6" />
+              </svg>
+              {loading ? "Refreshing…" : "Refresh"}
+            </button>
             {/* Gated on isAdmin to match the Summary page's own access rule —
                 offering a link that only lands on "Access restricted" is worse
                 than not offering it. */}
