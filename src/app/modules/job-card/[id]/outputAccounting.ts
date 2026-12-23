@@ -263,8 +263,10 @@ export function clearedRejections(seeded: readonly RejectionRow[], outgoing: rea
  *  in the field (the next save normalises it back into byproducts). The
  *  legacy rejection-row case (category='control_sample' surfaced via the
  *  generic Rejections list) is filtered out by rejectionsFromDetail above
- *  and auto-classified into the QC Sample input here so the operator sees
- *  it in the new home instead of an empty input. */
+ *  and read here instead.
+ *
+ *  Since 23 Dec 2026 QC is off job cards: there is no QC Sample box, and
+ *  the value read here is only counted in the balance, as saved. */
 export function controlSampleFromDetail(
   byproducts: ByproductRowLike[] | undefined | null,
   balanceRows: BalanceRowLike[] | undefined | null,
@@ -283,8 +285,7 @@ export function controlSampleFromDetail(
       if (typeof console !== "undefined") {
         console.warn(
           "controlSampleFromDetail: legacy balance_materials row detected " +
-            "(balance_type='control_sample'). The next Save Output will " +
-            "migrate this into byproducts(category='control_sample').",
+            "(balance_type='control_sample'). It is counted as saved.",
         );
       }
       return String(b.qty_kg);

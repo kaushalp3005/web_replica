@@ -602,10 +602,9 @@ function computeArticles(detail: JobCardDetail): BatchSummaryArticle[] {
 }
 
 // Off-Grade categories (renamed from "Rejection" per operator) — mirror
-// OutputAccountingFragment.REJ_KEYS / REJ_LABELS. R10/C6 — control_sample
-// is no longer an off-grade category; it has a dedicated "QC Sample" input
-// on Output & Accounting that wires to byproducts (category='control_sample')
-// directly.
+// OutputAccountingFragment.REJ_KEYS / REJ_LABELS. control_sample is not an
+// off-grade category (R10/C6), and since 23 Dec 2026 QC is off job cards
+// altogether, so there is no QC Sample box either.
 const REJECTION_OPTIONS: { value: string; label: string }[] = [
   { value: "",                label: "— Select —" },
   { value: "tukda",           label: "Tukda (Broken)" },
@@ -655,47 +654,6 @@ const PM_VARIANCE_CATEGORIES: { key: string; label: string }[] = [
 ];
 
 const PM_VARIANCE_UOMS = ["PCS", "NOS", "ROLL", "SETS", "BUNDLE"] as const;
-
-// R12/C8 — roles allowed to tick the QC Verification Passed checkbox. Mirrors
-// the server-side gating on the /sign-off endpoint when role='qc_inspector'.
-//
-// W3-HIGH-3 — admin detection now matches the cost-gate pattern (see
-// lib/cost-gate.ts extractRoleName): a role envelope can carry
-// `is_admin: true` in addition to / instead of `code === 'admin'`.
-// Without this an admin user whose `/me` payload only flagged the
-// per-role envelope (but not the top-level is_admin) failed the QC gate
-// and couldn't tick QC Verification Passed.
-type MeShape = {
-  is_admin?: boolean;
-  role_name?: string;
-  roles?: (string | { code?: string; role_name?: string; is_admin?: boolean })[];
-};
-
-function userIsAdmin(me: MeShape | null): boolean {
-  if (!me) return false;
-  if (me.is_admin === true) return true;
-  const rs = Array.isArray(me.roles) ? me.roles : null;
-  if (!rs) return false;
-  return rs.some((r) => {
-    if (typeof r === "string") return r === "admin";
-    if (r?.is_admin === true) return true;
-    const code = r?.code ?? r?.role_name ?? "";
-    return code === "admin";
-  });
-}
-
-function userIsQcOrAdmin(me: MeShape | null): boolean {
-  if (!me) return false;
-  if (userIsAdmin(me)) return true;
-  if (me.role_name === "qc_inspector") return true;
-  const rs = Array.isArray(me.roles) ? me.roles : null;
-  if (!rs) return false;
-  for (const r of rs) {
-    const code = typeof r === "string" ? r : (r?.code ?? r?.role_name ?? "");
-    if (code === "qc_inspector") return true;
-  }
-  return false;
-}
 
 const METAL_CHECK_TYPES: { value: string; label: string }[] = [
   { value: "pre_packaging",  label: "Pre-packaging" },
@@ -3597,9 +3555,8 @@ const SIGNOFF_ROLE = "production_head";
 function SignOffsTab({ detail, onReload }: { detail: JobCardDetail; onReload: () => void }) {
   const rows = detail.sign_offs ?? [];
   // W3-MED-4 — sort the production-head candidates by signed_at DESC,
-  // secondary by sign_off_id, before picking the head row. Same rationale
-  // as qcSignOff in QualityTab: a re-signed JC otherwise surfaced the OLD
-  // signature.
+  // secondary by sign_off_id, before picking the head row: a re-signed JC
+  // otherwise surfaced the OLD signature.
   const headCandidates = rows.filter((r) => {
     const role = String(r["role"] ?? "");
     // Match the canonical role first, then the legacy slot names that some
@@ -4030,7 +3987,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     // Process loss and giveaway are one figure (21 Dec 2026); a batch closed
     // before then still stores its giveaway apart, so the two are added.
     let processLossTotal = 0;
-    let controlSampleTotal = 0;
     // R10 — closed-only totals: feed the "remaining FG to produce"
     // hint on the next batch so the operator sees what's still owed,
     // not the JC's original planned figure. In-flight (open) batches
@@ -4045,7 +4001,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       producedTotal      += num(b.produced_qty_kg);
       inputTotal         += num(b.input_qty_kg);
       processLossTotal   += num(b.process_loss_kg) + num(b.extra_give_away_qty);
-      controlSampleTotal += num(b.control_sample_kg);
       if (b.status === "closed") {
         closedProducedKg    += num(b.fg_actual_kg)    || num(b.produced_qty_kg);
         closedProducedUnits += num(b.fg_actual_units);
@@ -4055,7 +4010,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       total: batches.length,
       openCount, closedCount, cancelledCount,
       producedTotal, inputTotal, processLossTotal,
-      controlSampleTotal,
       closedProducedKg, closedProducedUnits,
     };
   }, [batches]);
@@ -4082,7 +4036,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     | "byproducts"
     | "balance"
     | "additives"
-    | "control_sample"
     // Not a persisted section of its own — the dispatch qty rides along on the
     // completion call. It is tracked so that changing ONLY it still counts as
     // a change worth saving.
@@ -4737,16 +4690,15 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     additivesFromServer.length > 0 ? additivesFromServer : [BLANK_ADDITIVE_ROW()],
   );
 
-  // R10/C6 — dedicated QC Sample input. Wire value is always kg; the
-  // displayUnit toggle is state-only and flips between kg ↔ g for the
-  // input field. Saved as a byproducts row category='control_sample' on
-  // submit (matches the backend save path unchanged).
+  // QC came off job cards on 23 Dec 2026: there is no QC Sample box any more.
+  // A QC sample saved before then (a byproducts row, category='control_sample')
+  // is still counted in the balance exactly as saved, so those batches keep
+  // adding up; it cannot be entered or changed here, and the save never sends
+  // one (save_byproducts only touches the categories it is sent).
   const controlSampleFromServer = useMemo(
     () => controlSampleFromDetail(detail.byproducts, detail.balance_materials, selectedBatchId),
     [detail.byproducts, detail.balance_materials, selectedBatchId],
   );
-  const [controlSampleKg, setControlSampleKg] = useState<string>(controlSampleFromServer);
-  const [qcSampleDisplayUnit, setQcSampleDisplayUnit] = useState<"kg" | "g">("kg");
 
   // R11/C7 — PM Variance categories (pm_torn etc.). Each maps to a
   // byproducts row with category=pm_* and uom=<chosen pcs uom>. Filtered
@@ -4763,8 +4715,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
   useEffect(() => {
     // Same dirty-guard as the FG state effect above — skip the resync
     // when the operator is mid-entry so the auto-poll doesn't wipe
-    // typed-but-unsaved consumption / off-grade / control-sample / PM
-    // variance values.
+    // typed-but-unsaved consumption / off-grade / PM variance values.
     if (formDirty.current) return;
     queueMicrotask(() => {
       seededConsumptionRef.current = consumptionFromServer;
@@ -4778,7 +4729,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
           ? rejectionsFromServer
           : [BLANK_REJECTION_ROW()],
       );
-      setControlSampleKg(controlSampleFromServer);
       setPmVariance(pmVarianceFromServer);
       setAdditives(
         additivesFromServer.length > 0
@@ -4788,7 +4738,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     });
   }, [
     consumptionFromServer, balanceFromServer, rejectionsFromServer,
-    controlSampleFromServer, pmVarianceFromServer, additivesFromServer,
+    pmVarianceFromServer, additivesFromServer,
   ]);
 
   const [submitting, setSubmitting] = useState(false);
@@ -4982,7 +4932,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
         balance: num(balance[key] ?? ""),
         offgrade: sum(mine.filter((r) => r.category !== "control_sample"
                                       && r.category !== "wastage")),
-        ctrlSample: sum(mine.filter((r) => r.category === "control_sample")),
       };
     });
   }, [visibleArticles, consumption, balance, rejections]);
@@ -5003,7 +4952,8 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
   // The live preview for the batch on screen, from what the form holds:
   //
   //   RM taken     = rm_issued_kg + carried_in_kg, else the RM consumption typed
-  //   process loss = RM taken − (FG + returned + off-grade + QC sample + wastage)
+  //   process loss = RM taken − (FG + returned + off-grade + wastage, and a QC
+  //                  sample only where one was saved before 23 Dec 2026)
   //                  — worked out, not typed (21 Dec 2026). On a packing stage
   //                  that gap is loss and giveaway together, so there is no
   //                  separate giveaway (EGA) figure any more.
@@ -5028,7 +4978,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       (acc, r) => acc + (r.category !== "wastage" ? num(r.qty) : 0),
       0,
     );
-    const ctrlSample = num(controlSampleKg);
+    const ctrlSample = num(controlSampleFromServer);
     const wastageTotal = rejections.reduce(
       (acc, r) => acc + (r.category === "wastage" ? num(r.qty) : 0),
       0,
@@ -5077,8 +5027,9 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       canonicalInput > 0 ? "indent" : rmConsumptionTotal > 0 ? "consumption" : "none";
 
     // Process loss — worked out, not typed (21 Dec 2026): what is left of the
-    // RM taken once FG, returned material, off-grade, QC sample and wastage
-    // are counted. On a packing stage that gap is loss and giveaway together.
+    // RM taken once FG, returned material, off-grade and wastage (and a QC
+    // sample saved before 23 Dec 2026) are counted. On a packing stage that
+    // gap is loss and giveaway together.
     // Only where the figures can still change: a closed batch nobody is
     // editing shows what it saved (its loss plus the giveaway it closed with).
     const worked = calculatedLoss({
@@ -5170,7 +5121,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       overKg: lossIsCalculated ? worked.overKg : 0,
     };
   }, [
-    fgActualKg, balance, rejections, controlSampleKg, rmIssuedKg,
+    fgActualKg, balance, rejections, controlSampleFromServer, rmIssuedKg,
     carriedInKg, allowedToleranceFrac, allowedTolerancePctUnits,
     consumption, additives, articles, lossIsCalculated, lossFromServer, egaFromServer,
   ]);
@@ -5397,9 +5348,8 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
     body.rm_consumed = rmCons;
     body.pm_consumed = pmCons;
 
-    // Rejections → byproducts. R10/C6: control_sample is no longer carried
-    // here; it's recorded via the dedicated QC Sample input and pushed below
-    // as a single byproducts row category='control_sample'. R11/C7: pm_*
+    // Rejections → byproducts. control_sample is never sent: QC came off job
+    // cards on 23 Dec 2026 (see controlSampleFromServer). R11/C7: pm_*
     // categories aren't in this list either — they ship from `pmVariance`.
     //
     // W3-MED-8 — wire-field note: the byproducts row's quantity field is
@@ -5437,26 +5387,10 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       });
     }
 
-    // R10/C6 — control sample byproduct row. Submitted only when > 0; a 0
-    // input clears the previous row (server replace-style write).
-    //
-    // W3-CRIT-2 — additionally, if the operator CLEARED a previously-saved
-    // control_sample (server had a value, the input now reads empty or 0),
-    // emit an explicit zero row so save_byproducts upserts qty_kg=0 instead
-    // of leaving the stale row on the server. The previous code only
-    // pushed a row when > 0, so a clear was silently dropped.
-    const ctrlSampleKg = num(controlSampleKg);
-    const prevCtrlKg = num(controlSampleFromServer);
-    if (ctrlSampleKg > 0) {
-      byproducts.push({ category: "control_sample", qty_kg: ctrlSampleKg, uom: "kg", remarks: null });
-    } else if (prevCtrlKg > 0) {
-      byproducts.push({ category: "control_sample", qty_kg: 0, uom: "kg", remarks: null });
-    }
-
     // R11/C7 — PM variance rows. Each pm_* category becomes a byproducts row
     // tagged with the chosen pcs UoM. Only emitted on packing stages.
     //
-    // W3-CRIT-2 — same clear-semantics as control_sample: if a pm_* row had
+    // W3-CRIT-2 — clear-semantics: if a pm_* row had
     // a prior saved value and the operator has cleared it (qty <= 0), emit
     // qty_kg=0 so save_byproducts upserts the zero instead of orphaning the
     // server row. Without this the row stays on the JC forever once typed.
@@ -5549,11 +5483,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
         delete body.rm_consumed;
         delete body.pm_consumed;
       }
-      // Wire-side: control_sample is persisted as a byproducts row
-      // (category='control_sample'), so a dirty control_sample needs the
-      // byproducts payload included too — and vice versa. Include the
-      // section only when neither key is dirty AND we drop it.
-      if (!dirty.has("byproducts") && !dirty.has("control_sample")) {
+      if (!dirty.has("byproducts")) {
         delete body.byproducts;
       }
       if (!dirty.has("balance")) {
@@ -5565,7 +5495,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
       const hasAnyChange =
         dirty.has("output_qty")     || dirty.has("consumption")
         || dirty.has("byproducts")  || dirty.has("balance")
-        || dirty.has("additives")   || dirty.has("control_sample")
+        || dirty.has("additives")
         || dirty.has("dispatch_qty");
       // Completing the batch is now a reason to save in itself. Saving is the
       // ONLY way to complete since the Close Batch button was removed, so
@@ -5654,7 +5584,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
         // row + sibling consumption are already persisted by the prior
         // POST /outputs call, and re-saving will refresh the summary).
         const outputSideTotal =
-          fgKg + balForSave + offgradeForSave + wastageForSave + num(controlSampleKg);
+          fgKg + balForSave + offgradeForSave + wastageForSave + num(controlSampleFromServer);
         if (totalInputForSave <= 0 && outputSideTotal > 0) {
           setFeedback({
             kind: "err",
@@ -5674,7 +5604,8 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
           offgrade_total_qty:   offgradeForSave,
           rejection_qty:        0,  // off-grade and rejection are one bucket per operator policy
           wastage_qty:          wastageForSave,
-          control_sample_qty:   num(controlSampleKg),
+          // A QC sample saved before 23 Dec 2026, as saved; 0 on every other batch.
+          control_sample_qty:   num(controlSampleFromServer),
           // Migration 049 — tag the summary row with the picked batch so
           // multiple batches on the same JC each persist their own
           // IS_BALANCED / percentages instead of stomping a single
@@ -6148,10 +6079,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
             <KV
               label={lossLabel(pmBearingStage)}
               value={<span><span>{fmtNum(batchRollup.processLossTotal)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>}
-            />
-            <KV
-              label="QC Sample"
-              value={<span><span>{fmtNum(batchRollup.controlSampleTotal)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>}
             />
           </dl>
         ) : null}
@@ -6897,7 +6824,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
                 ? (summary.inputBasis === "none"
                     ? "worked out once RM taken and FG Actual Kg are both entered"
                     : "worked out once FG Actual Kg is entered")
-                : "worked out: RM taken less FG, returned material, off-grade, QC sample and wastage"}
+                : "worked out: RM taken less FG, returned material, off-grade and wastage"}
           />
           <div>
             <FormLabel>{lossLabel(pmBearingStage)} %</FormLabel>
@@ -6954,73 +6881,6 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
 
       {/* ── Balance Material ────────────────────────────────────────────── */}
       <Panel title="Balance Material">
-        {/* R10/C6 — QC Sample subsection. Wire value is always kg; the
-            g↔kg toggle is state-only (the input displays × 1000 in g mode).
-            Persisted on save as a byproducts row category='control_sample'. */}
-        <SubsectionLabel>QC Sample</SubsectionLabel>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-          <div>
-            <FormLabel>Control Sample ({qcSampleDisplayUnit})</FormLabel>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                step="any"
-                placeholder="0"
-                className={inputCls}
-                value={
-                  // Display raw typed value in kg mode (the source of
-                  // truth IS kg). Reformatting on every keystroke broke
-                  // entry of values like 0.5 — toFixed(3) jumped to 0.500
-                  // mid-typing and stranded the cursor. In g mode we still
-                  // show integer grams (state is held as kg, so multiply
-                  // by 1000 and round to integer for display).
-                  //
-                  // Round-trip integrity is preserved by parseFloat in
-                  // onChange; we never persist the formatted view.
-                  controlSampleKg === ""
-                    ? ""
-                    : qcSampleDisplayUnit === "kg"
-                      ? controlSampleKg
-                      : String(Math.round(num(controlSampleKg) * 1000))
-                }
-                onChange={(e) => {
-                  const v = e.target.value;
-                  markSectionDirty("control_sample");
-                  if (v.trim() === "") {
-                    setControlSampleKg("");
-                    return;
-                  }
-                  const n = parseFloat(v);
-                  if (!Number.isFinite(n)) return;
-                  setControlSampleKg(
-                    qcSampleDisplayUnit === "kg" ? v : String(n / 1000),
-                  );
-                }}
-                onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-                disabled={inputsDisabled}
-                aria-disabled={inputsDisabled}
-                aria-describedby={describedBy}
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  setQcSampleDisplayUnit((u) => (u === "kg" ? "g" : "kg"))
-                }
-                disabled={inputsDisabled}
-                aria-disabled={inputsDisabled}
-                aria-describedby={describedBy}
-                title={`Toggle display unit (currently ${qcSampleDisplayUnit})`}
-                className="h-8 px-2 rounded-[2px] text-[11px] font-semibold border border-[var(--aws-border-strong)] bg-white hover:bg-[var(--surface-subtle)] disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
-              >
-                g↔kg
-              </button>
-            </div>
-            <p className="mt-1 text-[10px] text-[var(--text-muted)] italic">
-              Saved as kg{qcSampleDisplayUnit === "g" && controlSampleKg !== "" ? ` — wire value ${num(controlSampleKg)} kg` : ""}.
-            </p>
-          </div>
-        </div>
-
         <SubsectionLabel>Returned to store</SubsectionLabel>
         {articles.length === 0 ? (
           <EmptyHint>No BOM articles attached to this job card.</EmptyHint>
@@ -7213,11 +7073,10 @@ type MaterialSummaryRow = {
   name: string;
   itemType: string;
   uom: string;
-  /** consumed / returned / off-grade / control-sample, in `uom` units. */
+  /** consumed / returned / off-grade, in `uom` units. */
   consumed: number;
   balance: number;
   offgrade: number;
-  ctrlSample: number;
 };
 
 /** An additive line in the Accounting Summary table.
@@ -7287,8 +7146,8 @@ function fmtBatchDate(d: string | null | undefined): string {
 // measures rowspan'd down the side.
 //
 // WHY ROWSPAN RATHER THAN REPEATING THE VALUE
-// Only four of these measures exist per material — consumed, returned
-// (balance), off-grade and control sample. FG output, the loss, the additive
+// Only three of these measures exist per material — consumed, returned
+// (balance) and off-grade. FG output, the loss, the additive
 // total, the three percentages and the balance verdict are properties of
 // the BATCH. Repeating a batch figure on every material row would read as though
 // each material contributed that amount, which is wrong in general and
@@ -7352,7 +7211,7 @@ function SummaryTable({ summary, rows, additives, packing }:
                 </span>
               </div>
               <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-                {([["Taken", m.consumed], ["Returned", m.balance], ["Off-grade", m.offgrade], ["Control sample", m.ctrlSample]] as const)
+                {([["Taken", m.consumed], ["Returned", m.balance], ["Off-grade", m.offgrade]] as const)
                   .map(([label, v]) => (
                     <div key={label} className="min-w-0">
                       <dt className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">{label}</dt>
@@ -7386,7 +7245,6 @@ function SummaryTable({ summary, rows, additives, packing }:
               <th scope="col" className={th}>{lossTitle}</th>
               <th scope="col" className={th}>Balance Material</th>
               <th scope="col" className={th}>Off-grade Total</th>
-              <th scope="col" className={th}>Control Sample</th>
               <th scope="col" className={th}>Additives</th>
               <th scope="col" className={th}>{lossTitle} %</th>
               <th scope="col" className={th}>Off-grade %</th>
@@ -7411,7 +7269,6 @@ function SummaryTable({ summary, rows, additives, packing }:
                 {i === 0 ? <td className={spanCell} rowSpan={n}>{kg(summary.lossKg)}</td> : null}
                 <td className={td}>{qty(m.balance, m.uom)}</td>
                 <td className={td}>{qty(m.offgrade, m.uom)}</td>
-                <td className={td}>{qty(m.ctrlSample, m.uom)}</td>
                 {/* per-row now: each additive has its own row beneath */}
                 <td className={td}><span className="text-[var(--text-muted)]">—</span></td>
                 {i === 0 ? <td className={spanCell} rowSpan={n}>{lossPctChip(summary.processLossPct, lossPctLimit(packing))}</td> : null}
@@ -7459,9 +7316,8 @@ function SummaryTable({ summary, rows, additives, packing }:
                     {a.name} <span className="text-[10px] text-[var(--text-muted)]">(Additive)</span>
                   </span>
                 </th>
-                {/* An additive is not consumed from the BOM, returned, rejected
-                    or sampled — those columns have no meaning on this row. */}
-                <td className={td}><span className="text-[var(--text-muted)]">—</span></td>
+                {/* An additive is not consumed from the BOM, returned or
+                    rejected — those columns have no meaning on this row. */}
                 <td className={td}><span className="text-[var(--text-muted)]">—</span></td>
                 <td className={td}><span className="text-[var(--text-muted)]">—</span></td>
                 <td className={td}><span className="text-[var(--text-muted)]">—</span></td>
@@ -7518,8 +7374,6 @@ function SummaryGrid({ summary, materialRows, additiveRows, packing }:
             value={<span><span>{fmtNum(summary.balTotal)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>} />
         <KV label="Off-grade Total"
             value={<span><span>{fmtNum(summary.offgradeTotal)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>} />
-        <KV label="Control Sample"
-            value={<span><span>{fmtNum(summary.ctrlSample)}</span><span className="text-[10px] text-[var(--text-muted)] ml-1">kg</span></span>} />
         <KV
           label={
             <span className="block leading-tight">
@@ -8154,17 +8008,17 @@ function SubsectionLabel({ children, className }: { children: React.ReactNode; c
 // ═════════════════════════════════════════════════════════════════════════════
 //  QUALITY TAB — mirrors QualityFragment exactly.
 //
-//  Five sections:
+//  Four sections:
 //    1. Metal Detection records (read-only list)
 //    2. Add Metal Check form        → POST /metal-detection (button per click)
 //    3. Weight Checks (target/tolerance + 20 samples; net/gross/leak)
 //    4. Environment (4 fixed params)
-//    5. QC Sample Consumed (sample weight)
-//    6. QC Verification (passed + findings)
+//
+//  QC (the QC sample, the QC verdict and the email to QC) came off job
+//  cards on 23 Dec 2026, at the user's request.
 //
 //  Bottom Save Quality dispatches chained POSTs:
 //    weight samples (one per sample) → environment params (one per param)
-//    → QC verification (POST /qc-verification: the card's QC row + a remark)
 // ═════════════════════════════════════════════════════════════════════════════
 
 function QualityTab({ detail, onReload }: { detail: JobCardDetail; onReload: () => void }) {
@@ -8175,8 +8029,8 @@ function QualityTab({ detail, onReload }: { detail: JobCardDetail; onReload: () 
   // submit-in-flight UI keeps working unchanged when the JC is unlocked.
   const lock = useLockState(detail);
   // Fine-grained permission gate (UX only; server still enforces). Quality
-  // annexure add + notify-qc both map to quality/create; when absent the
-  // annexure forms + Save/Notify controls go read-only.
+  // annexure add maps to quality/create; when absent the annexure forms +
+  // Save go read-only.
   const canAddQuality = useHasPermission("production", "job_cards", "quality", "create");
 
   // ── Metal Detection (single-add form) ──────────────────────────────────
@@ -8208,110 +8062,6 @@ function QualityTab({ detail, onReload }: { detail: JobCardDetail; onReload: () 
 
   // ── Environment ────────────────────────────────────────────────────────
   const [envValues, setEnvValues] = useState<Record<string, string>>({});
-
-  // ── QC Sample Consumed ────────────────────────────────────────────────
-  // R10/C6 — replaced with a read-only summary pulled from the saved
-  // byproducts (category='control_sample'). The single source of truth
-  // for the value is the Output & Accounting tab.
-  const controlSampleKgSaved = useMemo(
-    () => controlSampleFromDetail(detail.byproducts, detail.balance_materials),
-    [detail.byproducts, detail.balance_materials],
-  );
-
-  // ── QC Verification ────────────────────────────────────────────────────
-  // Starts from the card's saved QC row (job_card_qc_v2: result + findings).
-  const savedQc = useMemo(() => {
-    const q = detail.qc ?? null;
-    const result = String(q?.["result"] ?? "");
-    return {
-      passed: result === "pass" ? true : result === "fail" ? false : null,
-      findings: String(q?.["findings"] ?? "").trim(),
-    };
-  }, [detail.qc]);
-  const [qcPassed, setQcPassed] = useState<boolean | null>(savedQc.passed);
-  const [qcFindings, setQcFindings] = useState(savedQc.findings);
-
-  // R12/C8 — server-stamped QC sign-off. job_card_sign_off_v2 holds the
-  // role='qc_inspector' row written when QC ticks the box; we surface it
-  // read-only here so the operator can see who verified and when.
-  //
-  // W3-MED-4 — sort by signed_at DESC, secondary by sign_off_id, before
-  // picking [0]. Without this we'd surface whichever qc_inspector row
-  // happened to land first in the array — for re-verified JCs that's the
-  // OLD sign-off, not the latest one.
-  const qcSignOff = useMemo(() => {
-    const rows = (detail.sign_offs ?? []).filter((r) => {
-      const role = String((r as Record<string, unknown>)["role"] ?? "");
-      return role === "qc_inspector";
-    });
-    if (rows.length === 0) return null;
-    const sorted = [...rows].sort((a, b) => {
-      const ar = a as Record<string, unknown>;
-      const br = b as Record<string, unknown>;
-      const at = String(ar["signed_at"] ?? "");
-      const bt = String(br["signed_at"] ?? "");
-      if (at !== bt) return at < bt ? 1 : -1;
-      const aid = Number(ar["sign_off_id"] ?? 0);
-      const bid = Number(br["sign_off_id"] ?? 0);
-      return bid - aid;
-    });
-    const r = sorted[0] as Record<string, unknown>;
-    return {
-      signedBy: String(r["signed_by"] ?? ""),
-      signedAt: String(r["signed_at"] ?? ""),
-    };
-  }, [detail.sign_offs]);
-
-  // R12/C8 — role-gating for the QC Verification Passed checkbox.
-  // C1 (Wave 4) — useMe() so a role change mid-session flips the gate
-  // without a reload.
-  const me = useMe();
-  const canVerifyQc = userIsQcOrAdmin(me);
-
-  // R12/C8 — "Notify QC" CTA only renders on completed JCs.
-  //
-  // W3-HIGH-4 — `notifyFeedback` is namespaced separately from the shared
-  // `feedback` slot used by Save Quality. Without this they fought each
-  // other (a Notify QC success transient overwrote a Save Quality error
-  // and vice-versa).
-  // W3-HIGH-2 — parse the JSON response. The backend returns
-  // { dispatched, failed, warning? }; when no QC inspector is scoped to
-  // the JC the route returns 200 with warning='no_qc_recipients_in_scope'
-  // (no rows actually dispatched). We surface that distinctly as an
-  // orange/warn toast rather than a generic green "notified" so the
-  // operator escalates instead of assuming QC was paged.
-  const [notifyingQc, setNotifyingQc] = useState(false);
-  const [notifyFeedback, setNotifyFeedback] = useState<{ kind: "ok" | "err" | "warn"; msg: string } | null>(null);
-  async function notifyQc() {
-    setNotifyFeedback(null);
-    setNotifyingQc(true);
-    try {
-      const res = await apiFetch(`/api/v1/production/job-cards-v2/${detail.job_card_id}/notify-qc`, {
-        method: "POST",
-      });
-      const data = (await res.json().catch(() => null)) as
-        | { dispatched?: number; failed?: number; message?: string; error?: string }
-        | null;
-      if (!res.ok) {
-        // Nobody reached is an error (409 qc_not_reached) naming why — it used
-        // to come back as "N dispatched" while the hook sent nothing.
-        const msg = (data && (data.message || data.error)) || `HTTP ${res.status}`;
-        throw new Error(String(msg));
-      }
-      const failed = typeof data?.failed === "number" ? data.failed : 0;
-      setNotifyFeedback({
-        kind: failed > 0 ? "warn" : "ok",
-        msg: data?.message || "QC was emailed.",
-      });
-    } catch (e) {
-      setNotifyFeedback({
-        kind: "err",
-        msg: friendlyApiError(e),
-      });
-    } finally {
-      setNotifyingQc(false);
-    }
-  }
 
   const [savingQuality, setSavingQuality] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
@@ -8353,13 +8103,13 @@ function QualityTab({ detail, onReload }: { detail: JobCardDetail; onReload: () 
 
   // ── Save Quality (chained) ─────────────────────────────────────────────
   // Mirrors saveQuality → submitWeightChecksChained → submitEnvironmentChained
-  // → saveQcVerificationChained from QualityFragment.java. Each phase POSTs
+  // from QualityFragment.java (its QC step is gone). Each phase POSTs
   // one row at a time and surfaces a "saving X of N" progress hint between
   // requests. A failure mid-chain aborts and leaves earlier successful
   // writes intact on the server (operator can retry the failed phase).
   //
-  // W3-MED-2 — read the server's JSON error envelope on !ok. The QC routes
-  // return { error, message } on a 403 (qc_scope_mismatch). Surfacing the
+  // W3-MED-2 — read the server's JSON error envelope on !ok. The quality
+  // routes return { error, message } on a refusal. Surfacing the
   // message verbatim is materially better than "HTTP 403" because it
   // tells the operator exactly which scope is mismatched.
   async function readErrMsg(res: Response, fallback: string): Promise<string> {
@@ -8422,24 +8172,6 @@ function QualityTab({ detail, onReload }: { detail: JobCardDetail; onReload: () 
         }
       }
 
-      // ── QC Verification ───────────────────────────────────────────
-      // Saved on the card's QC row plus a remark for the trail
-      // (POST /qc-verification). A PASS with no findings used to save
-      // nothing; an unchanged verdict isn't sent again.
-      const findings = qcFindings.trim();
-      const qcChanged = qcPassed !== savedQc.passed || findings !== savedQc.findings;
-      if (qcChanged && (qcPassed !== null || findings)) {
-        setProgress("Saving QC verification…");
-        const res = await apiFetch(`/api/v1/production/job-cards-v2/${detail.job_card_id}/qc-verification`, {
-          method: "POST",
-          body: JSON.stringify({ passed: qcPassed, findings: findings || null }),
-        });
-        if (!res.ok) {
-          const msg = await readErrMsg(res, `HTTP ${res.status}`);
-          throw new Error(`QC verification failed: ${msg}`);
-        }
-      }
-
       setFeedback({ kind: "ok", msg: "Quality saved." });
       onReload();
     } catch (e) {
@@ -8488,47 +8220,6 @@ function QualityTab({ detail, onReload }: { detail: JobCardDetail; onReload: () 
         )}
         onRequestUnlockClick={() => void runRequestOfHead(detail.job_card_id, "force_unlock", onReload)}
       />
-
-      {/* R12/C8 — Notify QC CTA. Only renders when the JC is completed
-          (the backend rejects this on any other status). The route
-          POST /notify-qc fans out the in-app notification to QC users.
-          W3-HIGH-4 — `notifyFeedback` is rendered next to the button so it
-          doesn't clobber the shared `feedback` slot used by Save Quality. */}
-      {detail.status === "completed" && canAddQuality ? (
-        <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2">
-          {notifyFeedback ? (
-            <p
-              className={[
-                "text-[12px]",
-                notifyFeedback.kind === "ok"
-                  ? "text-[var(--text-success)]"
-                  : notifyFeedback.kind === "warn"
-                    ? "text-[var(--aws-orange-active)]"
-                    : "text-[var(--aws-error)]",
-              ].join(" ")}
-            >
-              {notifyFeedback.msg}
-            </p>
-          ) : null}
-          {/* C10 (Wave 4) — Notify QC via LockableButton. Lock disables for
-              non-force-unlock users; admin / floor_manager / plant_manager /
-              inventory_manager still see an enabled button. */}
-          <LockableButton
-            lockState={lock}
-            busy={notifyingQc}
-            busyLabel="Notifying…"
-            onClick={() => void notifyQc()}
-            title="Notify the QC team that this job card is ready for verification."
-            // Below sm this row is flex-col, which stretches the button to
-            // the full width and leaves its label jammed against the left
-            // edge. Centring is a no-op from sm up, where the row is a
-            // flex-row and the button sizes to its label.
-            className="justify-center"
-          >
-            Notify QC
-          </LockableButton>
-        </div>
-      ) : null}
 
       {/* ── 1. Metal Detection records ──────────────────────────────────── */}
       <Panel title={`Metal Detection · ${metalRecords.length} record${metalRecords.length === 1 ? "" : "s"}`}>
@@ -8693,60 +8384,6 @@ function QualityTab({ detail, onReload }: { detail: JobCardDetail; onReload: () 
             />
           ))}
         </div>
-      </Panel>
-
-      {/* ── 5. QC Sample (read-only summary; R10/C6) ──────────────────── */}
-      <Panel title="QC Sample">
-        <p className="text-[11px] text-[var(--text-muted)] italic mb-3">
-          Recorded on the Accounting tab. Read-only here.
-        </p>
-        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
-          <KV
-            label="Control Sample (kg)"
-            value={
-              controlSampleKgSaved.trim() === ""
-                ? "—"
-                : `${num(controlSampleKgSaved).toFixed(3)} kg`
-            }
-          />
-        </dl>
-      </Panel>
-
-      {/* ── 6. QC Verification (R12/C8) ─────────────────────────────────── */}
-      <Panel title="QC Verification">
-        {/* Server-stamped sign-off card. Visible once the QC team has
-            ticked the verification on the backend. */}
-        <div className="mb-3 rounded-md border border-[var(--aws-border)] bg-[var(--surface-subtle)] p-3">
-          <FormLabel>Verified by</FormLabel>
-          {qcSignOff && qcSignOff.signedBy.trim() ? (
-            <div className="text-[13px] text-[var(--text-primary)]">
-              Verified by <span className="font-semibold">{qcSignOff.signedBy}</span>
-              {qcSignOff.signedAt ? (
-                <> at <span className="font-mono text-[12px]">{qcSignOff.signedAt}</span></>
-              ) : null}
-            </div>
-          ) : (
-            <div className="text-[12px] text-[var(--text-muted)] italic">
-              Not yet verified.
-            </div>
-          )}
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-          <div title={!canVerifyQc ? "Only QC team can verify this JC." : undefined}>
-            <FormCheckbox
-              label="QC Verification Passed"
-              value={qcPassed}
-              onChange={setQcPassed}
-              disabled={qualityDisabled || !canVerifyQc}
-            />
-            {!canVerifyQc ? (
-              <p className="mt-1 text-[10px] text-[var(--text-muted)] italic">
-                Only QC team can verify this JC.
-              </p>
-            ) : null}
-          </div>
-        </div>
-        <FormText label="Findings / remarks" value={qcFindings} onChange={setQcFindings} disabled={qualityDisabled} />
       </Panel>
 
       {/* ── Save Quality ────────────────────────────────────────────────── */}
@@ -8935,7 +8572,7 @@ function FormFooter({
   // No role gate here — the form-submit button itself is open to any
   // signed-in user; the JC lock + submit-in-flight + caller-supplied
   // `disabled` cover the per-form gating. Lock-aware variants live in
-  // the call sites that need them (Save Quality, Notify QC, ActionBar).
+  // the call sites that need them (Save Quality, ActionBar).
   return (
     <div className="mt-2 mb-6 flex flex-col sm:flex-row sm:items-center gap-3">
       <ActionButton
