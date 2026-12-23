@@ -316,6 +316,7 @@ export const MODULES: ModuleItem[] = [
     stat: "CR entry · Boxes · Review · Export",
     route: "customer-returns",
     implemented: true,
+    // Admins, plus store heads through ROLE_MODULE_SCOPE.store_head below.
     adminOnly: true,
     Icon: CustomerReturnsIcon,
   },
@@ -450,7 +451,10 @@ export const ROLE_MODULE_SCOPE: Record<string, string[]> = {
   // …plus Inter-Unit Transfer: the store team of the warehouse a request asks stock FROM
   // accepts or rejects it, and scans and sends it once an inventory manager has approved
   // it — backend transfer.requests.accept (migration 121). The page gate checks that.
-  store_head:    ["purchase/material-in", "production/floor-requisitions", "stores/production-indents", "transfer"],
+  // …plus Customer Returns: the store team receives a return, so backend migration 163
+  // grants store_head customer_returns.{returns.create,edit,delete, boxes.edit}. The
+  // entry overrides the tile's adminOnly flag; the screens gate on returns.create.
+  store_head:    ["purchase/material-in", "production/floor-requisitions", "stores/production-indents", "transfer", "customer-returns"],
   // Scoped production roles. Keys are either a top-level module route
   // ("job-card") or a "<module>/<sub>" sub-route for finer gating WITHIN a
   // landing page — SO Creation / Planning / Plan List / Production Indents all

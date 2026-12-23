@@ -42,7 +42,8 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRequireAuth, useIsAdmin, useMe } from "@/lib/user";
+import { useRequireAuth, useMe } from "@/lib/user";
+import { useCustomerReturnsAccess } from "./_access";
 import { sessionSave } from "@/lib/session-state";
 import { createCustomerReturn, saveCustomerReturn, deleteCustomerReturn, sendCustomerReturnForApproval, upsertBox, listCustomerReturns, getCrEmailRouting, getCustomerReturn, CRApiError, type Company, type CRLine, type CRLineCreate, type CRHeaderCreate, type CRHeaderUpdate, type CRSaveResponse, type CrEmailRouting } from "@/lib/customer-returns";
 import { CustomerReturnsChrome } from "./_chrome";
@@ -91,7 +92,7 @@ const withCurrent = (options: string[], current: string) =>
 export function CustomerReturnForm({ edit }: { edit?: { id: string; company: Company } }) {
   const router = useRouter();
   useRequireAuth(router.replace);
-  const isAdmin = useIsAdmin();
+  const canUse = useCustomerReturnsAccess();
   const me = useMe();
   const [pickedCompany, setCompany] = useCompany();
   const editId = edit?.id;
@@ -112,14 +113,14 @@ export function CustomerReturnForm({ edit }: { edit?: { id: string; company: Com
   // Known-customer suggestions for the Customer datalist (legacy getCustomers).
   const [customers, setCustomers] = useState<string[]>([]);
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!canUse) return;
     let cancelled = false;
     listCustomerReturns(company, { per_page: 100 }).then(
       (r) => { if (!cancelled) setCustomers(Array.from(new Set(r.records.map((x) => x.customer).filter(Boolean))).sort()); },
       () => {},
     );
     return () => { cancelled = true; };
-  }, [company, isAdmin]);
+  }, [company, canUse]);
 
   // Business-Head / Sales-POC dropdown names come from the DB routing (the same
   // source as the approve screen's recipient matrix) — no hardcoded name lists.
@@ -201,7 +202,7 @@ export function CustomerReturnForm({ edit }: { edit?: { id: string; company: Com
   // successful one, so a save over boxes changed on another page is refused.
   const boxVersionRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!editId || !editCompany || !isAdmin) return;
+    if (!editId || !editCompany || !canUse) return;
     let cancelled = false;
     Promise.all([getCustomerReturn(editCompany, editId), getCrEmailRouting().catch(() => null)]).then(
       ([cr, rt]) => {
@@ -247,7 +248,7 @@ export function CustomerReturnForm({ edit }: { edit?: { id: string; company: Com
       },
     );
     return () => { cancelled = true; };
-  }, [editId, editCompany, isAdmin]);
+  }, [editId, editCompany, canUse]);
 
   const cold = isColdWarehouse(factoryUnit);
   const detailHref = (id: string) => `/modules/customer-returns/${encodeURIComponent(id)}?company=${company}`;
@@ -648,7 +649,7 @@ export function CustomerReturnForm({ edit }: { edit?: { id: string; company: Com
   }, [unsaved, leaveMessage]);
 
   const title = editId ?? "New";
-  if (!isAdmin) {
+  if (!canUse) {
     return (
       <CustomerReturnsChrome title={title}>
         <section className="bg-white border border-[var(--aws-border)] rounded-md p-6 text-[13px] text-[var(--text-secondary)]">

@@ -32,7 +32,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useRequireAuth, useIsAdmin } from "@/lib/user";
+import { useRequireAuth } from "@/lib/user";
+import { useCustomerReturnsAccess } from "../_access";
 import { sessionClear, sessionLoad } from "@/lib/session-state";
 import {
   CR_READ_ONLY,
@@ -132,7 +133,7 @@ export default function CustomerReturnDetailPage() {
   const params = useParams<{ id: string }>();
   const crId = decodeURIComponent(params.id);
   useRequireAuth(router.replace);
-  const isAdmin = useIsAdmin();
+  const canUse = useCustomerReturnsAccess();
   const company = useCompanyParam();
 
   const [data, setData] = useState<CRWithDetails | null>(null);
@@ -200,10 +201,10 @@ export default function CustomerReturnDetailPage() {
   }, [company, crId]);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!canUse) return;
     // Defer so the first setState isn't synchronous in the effect body.
     queueMicrotask(() => { refresh(); });
-  }, [isAdmin, refresh]);
+  }, [canUse, refresh]);
 
   const lineUom = useCallback(
     (article: string) => num(lineForms.find((l) => l.item_description === article)?.uom),
@@ -517,7 +518,7 @@ export default function CustomerReturnDetailPage() {
   const totalQty = useMemo(() => (data ? data.lines.reduce((s, l) => s + num(l.qty), 0) : 0), [data]);
   const totalValue = useMemo(() => (data ? data.lines.reduce((s, l) => s + num(l.value), 0) : 0), [data]);
 
-  if (!isAdmin) {
+  if (!canUse) {
     return (
       <CustomerReturnsChrome title="Detail">
         <section className="bg-white border border-[var(--aws-border)] rounded-md p-6 text-[13px] text-[var(--text-secondary)]">

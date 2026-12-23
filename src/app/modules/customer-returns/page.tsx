@@ -12,7 +12,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRequireAuth, useIsAdmin } from "@/lib/user";
+import { useRequireAuth } from "@/lib/user";
+import { useCustomerReturnsAccess } from "./_access";
 import { getDisplayWarehouseName } from "@/lib/transferBuildSummary";
 import {
   listCustomerReturns,
@@ -249,7 +250,7 @@ function CustomerReturnHoverPortal({ item }: { item: CRListItem }) {
 export default function CustomerReturnsListPage() {
   const router = useRouter();
   useRequireAuth(router.replace);
-  const isAdmin = useIsAdmin();
+  const canUse = useCustomerReturnsAccess();
   const [company, setCompany] = useCompany();
 
   const [records, setRecords] = useState<CRListItem[]>([]);
@@ -300,10 +301,10 @@ export default function CustomerReturnsListPage() {
   }, [company, page, statusFilter, search, fromDate, toDate]);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!canUse) return;
     const t = setTimeout(load, 350); // debounce search/filter typing
     return () => clearTimeout(t);
-  }, [isAdmin, load]);
+  }, [canUse, load]);
 
   useEffect(() => {
     queueMicrotask(() => setPage(1));
@@ -365,7 +366,7 @@ export default function CustomerReturnsListPage() {
     setStatusFilter("all");
   };
 
-  if (!isAdmin) {
+  if (!canUse) {
     return (
       <CustomerReturnsChrome title="Customer Returns">
         <h1 className="text-[20px] font-semibold text-[var(--text-primary)] mb-3">Customer Returns</h1>

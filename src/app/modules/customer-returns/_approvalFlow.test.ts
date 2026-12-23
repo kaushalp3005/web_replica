@@ -155,9 +155,12 @@ check("so does the Business Head, e-mail compared trimmed and case-insensitively
 check("an admin always does — also on the sample shown when the live return failed",
   [access({ isAdmin: true, me: { email: "admin@candorfoods.in" } }), access({ isAdmin: true, loaded: false })]
     .map((a) => a.allowed), [true, true]);
+check("a store head opens it for the boxes without being an approver, though not the admin's sample",
+  [access({ moduleUser: true, me: { email: "stores@candorfoods.in" } }), access({ moduleUser: true, loaded: false })]
+    .map((a) => a.allowed), [true, false]);
 check("anyone else is turned away with who it is for", access({ me: { email: "stores@candorfoods.in" } }), {
   allowed: false,
-  reason: "Only admins and this return's approvers — its Business Head and the deputy approvers — can open this review.",
+  reason: "Only admins, the store team and this return's approvers — its Business Head and the deputy approvers — can open this review.",
 });
 check("an account without an e-mail is turned away", access({ me: { email: "" } }).allowed, false);
 check("a non-admin never gets the sample: a failed load is said so",

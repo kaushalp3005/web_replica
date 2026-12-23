@@ -12,7 +12,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRequireAuth, useIsAdmin } from "@/lib/user";
+import { useRequireAuth } from "@/lib/user";
+import { useCustomerReturnsAccess } from "../_access";
 import {
   listCustomerReturns,
   getCustomerReturn,
@@ -147,7 +148,7 @@ function lineToRow(h: CRLine, header: CRListItem): RTVRow {
 export default function CustomerReturnsDashboard() {
   const router = useRouter();
   useRequireAuth(router.replace);
-  const isAdmin = useIsAdmin();
+  const canUse = useCustomerReturnsAccess();
   const [company, setCompany] = useCompany();
 
   // Seed company from the ?company= link param on first load (cold/shared links);
@@ -235,7 +236,7 @@ export default function CustomerReturnsDashboard() {
 
   // Paint from cache on mount/company-change, then revalidate; else cold load.
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!canUse) return;
     const cached = readDashboardCache<{ rows: RTVRow[] }>(cacheKey);
     if (cached?.payload?.rows?.length) {
       queueMicrotask(() => { setRows(cached.payload.rows); setLoading(false); fetchData({ silent: true }); });
@@ -243,7 +244,7 @@ export default function CustomerReturnsDashboard() {
       queueMicrotask(() => fetchData({ silent: false }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [company, isAdmin]);
+  }, [company, canUse]);
 
   const activeFilterCount = [dateFrom, dateTo].filter(Boolean).length +
     [selFactory, selMaterial, selStatus].filter((s) => s.size > 0).length +
@@ -451,7 +452,7 @@ export default function CustomerReturnsDashboard() {
 
   const openPeek = (e: React.MouseEvent, rtvId: string) => setPeek({ rtvId, x: e.clientX, y: e.clientY });
 
-  if (!isAdmin) {
+  if (!canUse) {
     return (
       <CustomerReturnsChrome title="Dashboard">
         <section className="bg-white border border-[var(--aws-border)] rounded-md p-6 text-[13px] text-[var(--text-secondary)]">

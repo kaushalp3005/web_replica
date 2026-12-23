@@ -213,6 +213,7 @@ export function decisionGate(i: DecisionGateInput): DecisionGate {
 // ── Who may open the Review screen ──────────────────────────────────────────
 export interface ReviewAccessInput {
   isAdmin: boolean;
+  moduleUser?: boolean; // works the module (_access.ts): the store team, here for the boxes
   me: { email?: string | null } | null; // null while the session is still loading
   loaded: boolean; // the live return loaded (a sample fallback is for admins only)
   approverEmails: readonly string[]; // of the live return
@@ -226,15 +227,18 @@ export interface ReviewAccess {
 
 /** Admins, and anyone who is one of the return's approvers (its Business Head or a
  *  standing deputy) — the person who raised it included, who then sees why they
- *  can't decide it. Everyone else is turned away with the reason. */
+ *  can't decide it — and the module's own users (the store team), who enter the
+ *  boxes here and can't decide it either (decisionGate). Everyone else is turned
+ *  away with the reason. */
 export function reviewAccess(i: ReviewAccessInput): ReviewAccess {
   if (i.isAdmin) return { allowed: true, reason: null };
   const deny = (reason: string): ReviewAccess => ({ allowed: false, reason });
   if (!i.loaded) return deny("This customer return couldn't be loaded. Reload to try again.");
+  if (i.moduleUser) return { allowed: true, reason: null };
   if (i.routingError) {
     return deny("The approver list couldn't be loaded, so your access to this review can't be checked. Reload to try again.");
   }
   const mine = norm(i.me?.email);
   if (mine && i.approverEmails.some((e) => norm(e) === mine)) return { allowed: true, reason: null };
-  return deny("Only admins and this return's approvers — its Business Head and the deputy approvers — can open this review.");
+  return deny("Only admins, the store team and this return's approvers — its Business Head and the deputy approvers — can open this review.");
 }

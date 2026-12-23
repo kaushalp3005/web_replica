@@ -5,7 +5,9 @@
 // Who opens it: admins, and the return's own approvers — its Business Head and the
 // standing deputies — who need not be admins, since deciding in-app is their channel
 // (reviewAccess, ../../_approvalFlow.ts; each approver's approval mail links here).
-// Anyone else is turned away. Box entry stays admin-only.
+// So do the module's own users (../../_access.ts: the store team), who enter the boxes
+// here and can't decide. Anyone else is turned away. Box entry is for admins and
+// holders of customer_returns.boxes.edit.
 //
 // The recipient MATRIX (who the Approve/Reject/Hold mail reaches, and who is
 // allowed to decide) is computed by resolveRecipients() from the same DB routing
@@ -26,6 +28,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useRequireAuth, useIsAdmin, useMe } from "@/lib/user";
+import { useCustomerReturnsAccess, useCustomerReturnsBoxAccess } from "../../_access";
 import { CR_READ_ONLY, CRApiError, getCustomerReturn, getCrEmailRouting, decideCustomerReturn, bulkSaveBoxes, upsertBox, type CRWithDetails, type CRStatus, type CrEmailRouting } from "@/lib/customer-returns";
 import { CustomerReturnsChrome } from "../../_chrome";
 import { StatusBadge, CompanyChip, ErrorBanner, InfoBanner, SuccessBanner, useCompanyParam, fmtDate, fmtDateTime, num, isColdWarehouse, crStatusLabel } from "../../_shared";
@@ -56,6 +59,8 @@ export default function CustomerReturnApprovePage() {
   const crId = decodeURIComponent(params.id);
   const authed = useRequireAuth(router.replace);
   const isAdmin = useIsAdmin();
+  const canUse = useCustomerReturnsAccess(); // the module's screens (store heads too)
+  const canEditBoxes = useCustomerReturnsBoxAccess();
   const me = useMe();
   const company = useCompanyParam();
 
@@ -144,6 +149,7 @@ export default function CustomerReturnApprovePage() {
   const recipients = data ? resolveRecipients(routing, data) : null;
   const access = reviewAccess({
     isAdmin,
+    moduleUser: canUse,
     me,
     loaded: !!live,
     approverEmails: live && recipients ? approverEmails(recipients) : [],
@@ -181,9 +187,9 @@ export default function CustomerReturnApprovePage() {
   const raisedBy = (data.created_by ?? "").trim().toLowerCase();
   // Box entry is independent of the approval matrix — available on any real record
   // that isn't rejected (editScope; the server refuses box writes on a rejected
-  // return), to admins (the warehouse side), not to an approver who is here only to
-  // decide. The fixture fallback (no live CR) can't be edited.
-  const boxesUnlocked = !!live && isAdmin && editScope(status) !== "none"; // live: closes on an in-page Reject
+  // return), to the warehouse side (admins and whoever holds boxes.edit), not to an
+  // approver who is here only to decide. The fixture fallback (no live CR) can't be edited.
+  const boxesUnlocked = !!live && canEditBoxes && editScope(status) !== "none"; // live: closes on an in-page Reject
   const isCold = isColdWarehouse(data.factory_unit);
   const totalQty = data.lines.reduce((s, l) => s + num(l.qty), 0);
   const totalValue = data.lines.reduce((s, l) => s + num(l.value), 0);
@@ -361,8 +367,8 @@ export default function CustomerReturnApprovePage() {
           </p>
         </div>
         <div className="flex-1" />
-        {/* The detail screen is admin-only, so an approver who isn't one isn't sent there. */}
-        {isAdmin && (
+        {/* The detail screen is for the module's users, so an approver who isn't one isn't sent there. */}
+        {canUse && (
           <Link href={`/modules/customer-returns/${encodeURIComponent(data.rtv_id)}?company=${company}`} className="text-[13px] rounded-md border border-[var(--aws-border)] px-3 py-1.5 bg-white hover:border-[var(--aws-orange)]">
             Open detail
           </Link>

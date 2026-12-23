@@ -9,7 +9,8 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useRequireAuth, useIsAdmin } from "@/lib/user";
+import { useRequireAuth } from "@/lib/user";
+import { useCustomerReturnsAccess } from "../../_access";
 import { getCustomerReturn, type CRWithDetails } from "@/lib/customer-returns";
 import { CustomerReturnsChrome } from "../../_chrome";
 import { StatusBadge, CompanyChip, CrHeaderGrid, useCompanyParam, cx, fmtN, fmtV, fmtR } from "../../_shared";
@@ -26,7 +27,7 @@ export default function CustomerReturnViewPage() {
   const params = useParams<{ id: string }>();
   const crId = decodeURIComponent(params.id);
   useRequireAuth(router.replace);
-  const isAdmin = useIsAdmin();
+  const canUse = useCustomerReturnsAccess();
   const company = useCompanyParam();
 
   const [data, setData] = useState<CRWithDetails | null>(null);
@@ -48,11 +49,11 @@ export default function CustomerReturnViewPage() {
   }, [company, crId]);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!canUse) return;
     queueMicrotask(() => { load(); });
-  }, [isAdmin, load]);
+  }, [canUse, load]);
 
-  if (!isAdmin) {
+  if (!canUse) {
     return (
       <CustomerReturnsChrome title="View">
         <section className="bg-white border border-[var(--aws-border)] rounded-md p-6 text-[13px] text-[var(--text-secondary)]">
