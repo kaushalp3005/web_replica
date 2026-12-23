@@ -99,16 +99,19 @@ check("Savla Bond's spellings stay out of Savla D-39",
   siteAliases("Savla D-39").map(siteKey).includes("SAVLABOND"), false);
 
 // ── lists ──
-check("warehouse sites", WAREHOUSE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Packing Material"]);
+check("warehouse sites", WAREHOUSE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Packing Material", "H60"]);
 check("cold sites", COLD_SITES, ["Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold Storage"]);
-check("to sites", TO_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Packing Material", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold Storage"]);
-check("grantable codes", GRANTABLE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Packing Material", "Rishi", "D-39", "D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold"]);
+check("to sites", TO_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Packing Material", "H60", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold Storage"]);
+check("grantable codes", GRANTABLE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Packing Material", "H60", "Rishi", "D-39", "D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold"]);
 // CFPL Jaipur (2026-12-10): a warehouse, granted as "CFPL Jaipur".
 check("CFPL Jaipur spellings", ["CFPL Jaipur", "Jaipur", "cfpl-jaipur"].map(canonicalSite), ["CFPL Jaipur", "CFPL Jaipur", "CFPL Jaipur"]);
 check("CFPL Jaipur is a warehouse", [isColdSite("CFPL Jaipur"), sameSite("Jaipur", "CFPL Jaipur")], [false, true]);
 // Packing Material (2026-12-22): a warehouse of its own for PM, granted as "Packing Material".
 check("Packing Material spellings", ["Packing Material", "PACKING MATERIAL", "packing-material"].map(canonicalSite), ["Packing Material", "Packing Material", "Packing Material"]);
 check("Packing Material is a warehouse", [isColdSite("Packing Material")], [false]);
+// H60 (2026-12-23): a warehouse, granted as "H60".
+check("H60 spellings", ["H60", "H-60", "h 60", "Warehouse H60"].map(canonicalSite), ["H60", "H60", "H60", "H60"]);
+check("H60 is a warehouse", [isColdSite("H60"), sameSite("H-60", "H60"), sameSite("H60", "A68")], [false, true, false]);
 // PM Cold Storage (2026-12-04): granted as "PM Cold", the code its Stock Take rows carry.
 check("PM Cold spellings", ["PM Cold Storage", "PM Cold", "pm-cold"].map(canonicalSite), ["PM Cold Storage", "PM Cold Storage", "PM Cold Storage"]);
 check("PM Cold Storage is a CFPL cold store", [isColdSite("PM Cold"), coldCompany("PM Cold Storage"), sameSite("PM Cold Storage", "Cold Storage")], [true, "cfpl", false]);
