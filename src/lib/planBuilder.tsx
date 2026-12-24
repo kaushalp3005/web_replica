@@ -42,6 +42,7 @@ import {
 } from "@/lib/selectedGroups";
 import { GRID_HEAD_ROW, GRID_TABLE, GRID_TD, GRID_TH, GRID_WRAP } from "@/lib/gridTable";
 import { friendlyApiError } from "@/lib/apiErrors";
+import { cardsToReloadBom } from "@/lib/planBuilderBom";
 import {
   PRODUCTION_FLOORS, allowedFloorsFor as allowedFloorsIn, bomDefaultFloor, bomFloorsOffered, normaliseFloor, type FloorRule,
 } from "@/lib/floorChoices";
@@ -190,6 +191,9 @@ export interface UsePlanBuilder {
   setCardFactory: (id: number, factory: FactoryCode | undefined) => void;
   ensureStepsLoaded: (id: number, force?: boolean) => Promise<void>;
   refreshCardSteps: (id: number) => void;
+  /** Reload the BOM on every selected card that already shows one (the
+   *  per-card refresh, for all of them). Returns how many cards it reloads. */
+  refreshSelectedBoms: () => number;
   /** Create a master BOM for a card's SKU (inline "Add BOM"), then reload its
    *  materials. Resolves true on success. */
   createCardBom: (id: number, lines: CreateBomLineInput[]) => Promise<boolean>;
@@ -637,6 +641,15 @@ export function usePlanBuilder(opts: {
   const selectedIdsRef = useRef(selectedIds);
   selectedIdsRef.current = selectedIds;
 
+  // Sync on the SO Creation page: a card keeps the BOM it loaded when first
+  // opened, so a BOM saved or changed since then doesn't show. Reload every
+  // selected card that shows a BOM, exactly as its own refresh button does.
+  const refreshSelectedBoms = useCallback((): number => {
+    const ids = cardsToReloadBom(selectedIdsRef.current, cardCfgRef.current);
+    for (const id of ids) void ensureStepsLoaded(id, true);
+    return ids.length;
+  }, [ensureStepsLoaded]);
+
   // Inline "Add BOM" from a card: POST the master BOM for that SKU, then force
   // a re-pull so the read-only materials table + bomId repopulate. Keeps
   // onToast/ensureStepsLoaded in hook scope (the card only passes the lines up).
@@ -882,6 +895,7 @@ export function usePlanBuilder(opts: {
     setCardFactory,
     ensureStepsLoaded,
     refreshCardSteps,
+    refreshSelectedBoms,
     createCardBom,
     onCreatePlan,
     createdPlanIds,

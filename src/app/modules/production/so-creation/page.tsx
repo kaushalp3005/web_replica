@@ -867,21 +867,28 @@ export default function SoCreationPage() {
   // CFPL/CDPL view doesn't churn the other entity's rows (matches the page's
   // own entity scoping). The guard drops a second click while in flight; the
   // syncVersion bump refreshes the per-line pending shown in expanded rows.
+  // Sync also reloads the BOM on the selected article cards (each card keeps
+  // the BOM it loaded when first opened, so a BOM saved since then didn't
+  // show) — the same as each card's own refresh button.
   async function onSync() {
     if (syncing) return;
     setSyncing(true);
     setSyncMsg(null);
+    const bomsReloaded = pb.refreshSelectedBoms();
+    const bomNote = bomsReloaded
+      ? ` BOM reloaded on ${bomsReloaded} selected article${bomsReloaded === 1 ? "" : "s"}.`
+      : "";
     try {
       const r = await syncFulfillmentNow(company ? company.toLowerCase() : undefined);
       const synced = r.synced ?? r.summary?.synced ?? 0;
       setSyncMsg({
         kind: "ok",
-        text: synced
+        text: (synced
           ? `Synced ${synced} fulfillment line${synced === 1 ? "" : "s"}.`
-          : "Sync complete — nothing new to sync.",
+          : "Sync complete — nothing new to sync.") + bomNote,
       });
     } catch (e) {
-      setSyncMsg({ kind: "err", text: `Sync failed: ${friendlyApiError(e)}` });
+      setSyncMsg({ kind: "err", text: `Sync failed: ${friendlyApiError(e)}${bomNote}` });
     } finally {
       setSyncVersion((v) => v + 1);
       setSyncing(false);
@@ -1590,7 +1597,7 @@ function Toolbar({
         onClick={onSync}
         disabled={syncing}
         className="h-8 px-3 text-[12px] rounded-[2px] border border-[var(--aws-border-strong)] bg-white hover:border-[var(--aws-navy)] flex items-center gap-1.5 disabled:opacity-50"
-        title="Sync Sales Order lines into fulfillment (so_fulfillment_v2)"
+        title="Sync Sales Order lines into fulfillment (so_fulfillment_v2) and reload the BOM on the selected articles"
       >
         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={syncing ? "animate-spin" : ""}>
           <polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
