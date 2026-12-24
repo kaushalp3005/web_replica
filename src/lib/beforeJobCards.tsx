@@ -100,6 +100,56 @@ export function BeforeJobCards({ planIds, reloadKey, onReviewMerge }: {
   );
 }
 
+// ── Request material from the Process Order page ─────────────────────────
+//
+// The same RM & PM table and Request button, for one process order opened from
+// the Process Order List, whatever stage it is at. A request does not need the
+// articles' processes or floors (the server stores "Floor not set" and the job
+// card's floor replaces it); on a line that already has job cards it goes onto
+// the first card.
+
+export function MaterialRequestPanel({ planIds, reloadKey, onClose }: {
+  planIds: number[];
+  /** Changes when the host reloads the process order; the check follows. */
+  reloadKey: number;
+  onClose?: () => void;
+}) {
+  const [stock, setStock] = useState<Read<MaterialCheck>>({ data: null, error: null, loading: true });
+  const [ownKey, setOwnKey] = useState(0);
+  const idsKey = planIds.join(",");
+
+  useEffect(() => {
+    const ids = idsKey.split(",").map(Number).filter((n) => Number.isFinite(n));
+    const ctrl = new AbortController();
+    void (async () => {
+      try {
+        const s = await fetchMaterialCheck(ids, ctrl.signal);
+        if (!ctrl.signal.aborted) setStock({ data: s, error: null, loading: false });
+      } catch (e) {
+        if (!ctrl.signal.aborted) setStock({ data: null, error: friendlyApiError(e), loading: false });
+      }
+    })();
+    return () => ctrl.abort();
+  }, [idsKey, reloadKey, ownKey]);
+
+  return (
+    <div className="mb-4 rounded border border-[var(--aws-border)] bg-[var(--surface-subtle)] p-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="text-[12px] font-bold text-[var(--text-primary)]">Request material</span>
+          <span className="text-[11px] text-[var(--text-secondary)]">
+            Ask Stores for the RM and PM this process order needs. Floors and processes do not have to be set first.
+          </span>
+        </div>
+        {onClose ? (
+          <button type="button" onClick={onClose} className="text-[11px] text-[var(--aws-link)] hover:underline">Close</button>
+        ) : null}
+      </div>
+      <MaterialStock read={stock} onChanged={() => setOwnKey((k) => k + 1)} />
+    </div>
+  );
+}
+
 // ── Merged job card suggestions ───────────────────────────────────────────
 
 function MergeSuggestions({ read, onReviewMerge }: {
@@ -437,7 +487,7 @@ function RequestDialog({ m, onClose, onRaised }: {
       <form onSubmit={submit} className="flex flex-col gap-3 p-4">
         <div>
           <p className="text-[13px] font-semibold text-[var(--text-primary)] break-words">{m.material}</p>
-          <p className="text-[12px] text-[var(--text-secondary)]">{m.item_type.toUpperCase()} · for the process order (no job card yet)</p>
+          <p className="text-[12px] text-[var(--text-secondary)]">{m.item_type.toUpperCase()} · for the process order (floors and processes not needed)</p>
         </div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12px] text-[var(--text-primary)]">
           <dt className="text-[var(--text-muted)]">Needed</dt>

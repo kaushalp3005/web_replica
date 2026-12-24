@@ -14,6 +14,7 @@ import { useRequireAuth, useUserInitial, useIsAdmin, useHasPermission, useUserSc
 import { friendlyApiError } from "@/lib/apiErrors";
 import { approveSummary, retireSummary } from "@/lib/plan-outcome";
 import { BackLink } from "@/components/BackLink";
+import { MaterialRequestPanel } from "@/lib/beforeJobCards";
 import {
   type PlanDetail,
   type PlanLineRow,
@@ -62,6 +63,8 @@ export default function PlanDetailPage() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  // The RM & PM table with its Request buttons, opened from the header.
+  const [materialOpen, setMaterialOpen] = useState(false);
 
   useEffect(() => {
     if (!authed) return;
@@ -255,7 +258,17 @@ export default function PlanDetailPage() {
               onOpenCancel={() => setConfirm("cancel")}
               onOpenDelete={() => setConfirm("delete")}
               onOpenEdit={() => setEditing(true)}
+              materialOpen={materialOpen}
+              onToggleMaterial={() => setMaterialOpen((o) => !o)}
             />
+
+            {materialOpen && status !== "cancelled" ? (
+              <MaterialRequestPanel
+                planIds={[detail.plan_id]}
+                reloadKey={reload}
+                onClose={() => setMaterialOpen(false)}
+              />
+            ) : null}
 
             {toast ? (
               <div className="mb-3 px-3 py-2 rounded-sm border border-[var(--aws-border)] bg-[#f1faff] text-[12px] text-[var(--text-primary)] flex items-center justify-between gap-2">
@@ -380,13 +393,15 @@ export default function PlanDetailPage() {
 // orient without scanning for boundaries.
 
 function PlanHeader({
-  detail, onOpenApprove, onOpenCancel, onOpenDelete, onOpenEdit,
+  detail, onOpenApprove, onOpenCancel, onOpenDelete, onOpenEdit, materialOpen, onToggleMaterial,
 }: {
   detail: PlanDetail;
   onOpenApprove: () => void;
   onOpenCancel: () => void;
   onOpenDelete: () => void;
   onOpenEdit: () => void;
+  materialOpen: boolean;
+  onToggleMaterial: () => void;
 }) {
   const status = (detail.status ?? "").toLowerCase();
   const isDraft = status === "draft";
@@ -470,6 +485,31 @@ function PlanHeader({
             <dd className="text-[12px] text-[var(--text-primary)] capitalize truncate">{detail.plan_type || "—"}</dd>
           </div>
         </dl>
+        <div className="flex flex-wrap items-center gap-2">
+        {/* Request material: any process order not cancelled, on every screen
+            size (the actions below are in the mobile bar instead). It does not
+            need the articles' floors or processes. */}
+        {status !== "cancelled" ? (
+          <button
+            type="button"
+            onClick={onToggleMaterial}
+            aria-expanded={materialOpen}
+            title="See the RM and PM this process order needs against Stock Take, and request it from Stores"
+            className={[
+              "h-8 px-3 text-[12px] rounded-[2px] border inline-flex items-center gap-1.5",
+              materialOpen
+                ? "border-[var(--aws-navy)] bg-[var(--surface-subtle)] text-[var(--text-primary)]"
+                : "border-[var(--aws-border-strong)] bg-white hover:border-[var(--aws-navy)]",
+            ].join(" ")}
+          >
+            <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+              <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+              <line x1="12" y1="22.08" x2="12" y2="12" />
+            </svg>
+            {materialOpen ? "Hide material" : "Request material"}
+          </button>
+        ) : null}
         <div className="hidden md:flex items-center gap-2">
           {isEditable ? (
             <button
@@ -517,6 +557,7 @@ function PlanHeader({
               Delete process order
             </button>
           ) : null}
+        </div>
         </div>
       </div>
     </div>
