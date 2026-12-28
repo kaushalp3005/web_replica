@@ -123,7 +123,7 @@ export function SendIntimationModal({
           <span>
             {sentCount > 0
               ? `Sent to ${sentCount} recipient${sentCount === 1 ? "" : "s"}.`
-              : "Request submitted."}
+              : "Arrival recorded for QC's inward inspection."}
           </span>
         </div>
 
@@ -147,6 +147,8 @@ export function SendIntimationModal({
               <p key={i} className="text-[var(--text-secondary)] text-[12px]">
                 {s.reason === "whatsapp_disabled"
                   ? "WhatsApp is disabled on the server."
+                  : s.reason === "qc_not_messaged"
+                  ? "QC is not messaged any more (since 28 Dec 2026); the arrival is recorded for its inward inspection."
                   : s.reason === "no_qc_recipients"
                   ? "No QC recipients found."
                   : `${s.role}: ${s.reason}`}

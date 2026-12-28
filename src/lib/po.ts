@@ -377,7 +377,7 @@ export async function deletePo(transactionNo: string, reason: string): Promise<P
 export interface QcIntimationBody { line_numbers: number[]; vehicle_number: string; invoice_no: string; }
 export interface QcIntimationRecipient { role: string; phone: string; status: string; error?: string | null; }
 export interface QcIntimationResult {
-  template: string;
+  template: string | null;   // null since 28 Dec 2026: no WhatsApp template is sent
   recipients: QcIntimationRecipient[];
   skipped: { role: string; reason: string }[];
   errors: string[];
