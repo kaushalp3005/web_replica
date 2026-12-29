@@ -202,6 +202,18 @@ function OutwardIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+function ProjectionsIcon(props: SVGProps<SVGSVGElement>) {
+  // A rising line on axes, with a dashed run ahead: what is expected to sell.
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M3 3v18h18" />
+      <path d="M7 15l4-4 3 2 3-4" />
+      <path d="M17 9l3-3" strokeDasharray="1.5 2" />
+      <path d="M17.5 5.5H20.5V8.5" />
+    </svg>
+  );
+}
+
 export const MODULES: ModuleItem[] = [
   {
     title: "Purchase",
@@ -413,6 +425,24 @@ export const MODULES: ModuleItem[] = [
     Icon: DebtorsCollectionIcon,
   },
   {
+    title: "Projections",
+    description:
+      "What each customer is expected to buy: article, quantity in kg and value in INR. Add, search, edit and delete projections, with kg and INR totals.",
+    badge: "Sales",
+    stat: "Customer · Article · Kg · INR",
+    route: "projections",
+    implemented: true,
+    // Admins plus the `projections` role, an add-on role like `outward` (see
+    // ROLE_MODULE_ADDS): it is given next to whatever else the person holds and
+    // never hides their other tiles.
+    //
+    // This mirrors, and does not replace, the real gate: backend migration 166
+    // grants projections.{view,create,edit,delete} to this role and to admins,
+    // and every /api/v1/projections/* endpoint requires one of them.
+    allowedRoles: ["projections"],
+    Icon: ProjectionsIcon,
+  },
+  {
     title: "Admin",
     description:
       "Manage users, assign roles, edit factory / floor scope, and curate the permission catalog. Admin role required.",
@@ -512,6 +542,7 @@ export const ROLE_MODULE_SCOPE: Record<string, string[]> = {
 // A route listed here must also name its role in the tile's allowedRoles.
 export const ROLE_MODULE_ADDS: Record<string, string[]> = {
   outward: ["outward"],
+  projections: ["projections"],
 };
 
 /** The routes a scoped user may see, or `null` when the user is not scoped (in
