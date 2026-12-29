@@ -100,9 +100,9 @@ check("Savla Bond's spellings stay out of Savla D-39",
 
 // ── lists ──
 check("warehouse sites", WAREHOUSE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Packing Material", "H60"]);
-check("cold sites", COLD_SITES, ["Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold Storage"]);
-check("to sites", TO_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Packing Material", "H60", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold Storage"]);
-check("grantable codes", GRANTABLE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Packing Material", "H60", "Rishi", "D-39", "D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold"]);
+check("cold sites", COLD_SITES, ["Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold Storage", "Sheetal Cold"]);
+check("to sites", TO_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Packing Material", "H60", "Rishi", "Savla D-39", "Savla D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold Storage", "Sheetal Cold"]);
+check("grantable codes", GRANTABLE_SITES, ["W202", "A185", "A101", "A68", "F53", "Unazo", "CFPL Jaipur", "Packing Material", "H60", "Rishi", "D-39", "D-514", "Savla Bond", "Supreme", "Eskimo", "PM Cold", "Sheetal Cold"]);
 // CFPL Jaipur (2026-12-10): a warehouse, granted as "CFPL Jaipur".
 check("CFPL Jaipur spellings", ["CFPL Jaipur", "Jaipur", "cfpl-jaipur"].map(canonicalSite), ["CFPL Jaipur", "CFPL Jaipur", "CFPL Jaipur"]);
 check("CFPL Jaipur is a warehouse", [isColdSite("CFPL Jaipur"), sameSite("Jaipur", "CFPL Jaipur")], [false, true]);
@@ -115,6 +115,9 @@ check("H60 is a warehouse", [isColdSite("H60"), sameSite("H-60", "H60"), sameSit
 // PM Cold Storage (2026-12-04): granted as "PM Cold", the code its Stock Take rows carry.
 check("PM Cold spellings", ["PM Cold Storage", "PM Cold", "pm-cold"].map(canonicalSite), ["PM Cold Storage", "PM Cold Storage", "PM Cold Storage"]);
 check("PM Cold Storage is a CFPL cold store", [isColdSite("PM Cold"), coldCompany("PM Cold Storage"), sameSite("PM Cold Storage", "Cold Storage")], [true, "cfpl", false]);
+// Sheetal Cold (2026-12-29): a CFPL cold store, "SHEETAl COLD" in the 28 Dec 2026 cold storage report.
+check("Sheetal Cold spellings", ["Sheetal Cold", "SHEETAl COLD", "sheetal-cold", "Sheetal Cold Storage"].map(canonicalSite), ["Sheetal Cold", "Sheetal Cold", "Sheetal Cold", "Sheetal Cold"]);
+check("Sheetal Cold is a CFPL cold store", [isColdSite("Sheetal Cold"), coldCompany("Sheetal Cold"), displaySite("Sheetal Cold"), sameSite("Sheetal Cold", "PM Cold Storage"), sameSite("Sheetal Cold", "Cold Storage")], [true, "cfpl", "Sheetal Cold Storage", false, false]);
 check("Cold Storage is in no list",
   [TO_SITES, COLD_SITES, WAREHOUSE_SITES, GRANTABLE_SITES].map((list) => list.some((s) => sameSite(s, "Cold Storage"))),
   [false, false, false, false]);
