@@ -832,3 +832,152 @@ export function formatDayTime(iso: string | null | undefined): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${p(d.getDate())} ${M[d.getMonth()]}, ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+
+// ── Cold storage report upload ─────────────────────────────────────────────
+// The Savla / Rishi report, uploaded here instead of being loaded by script.
+// preview: read, mapped and loaded in a rolled-back transaction (writes nothing);
+// apply: loaded for real, Stock Take read back, then the stock summary mail.
+// Needs stock_take / upload: inventory managers and admins (migration 164).
+
+/** A refusal from the cold-report routes, with its stable code and details
+ *  (e.g. the report lines that match no article). */
+export class ColdReportError extends Error {
+  code: string | null;
+  details: unknown;
+  status: number;
+  constructor(message: string, code: string | null, details: unknown, status: number) {
+    super(message);
+    this.name = "ColdReportError";
+    this.code = code;
+    this.details = details;
+    this.status = status;
+  }
+}
+
+async function coldError(res: Response, fallback: string): Promise<ColdReportError> {
+  try {
+    const data = (await res.json()) as { detail?: unknown } | null;
+    const d = data?.detail;
+    if (d && typeof d === "object") {
+      const o = d as { message?: string; error?: string; details?: unknown };
+      return new ColdReportError(o.message || o.error || fallback, o.error ?? null, o.details ?? null, res.status);
+    }
+    if (typeof d === "string" && d) return new ColdReportError(d, null, null, res.status);
+  } catch { /* non-JSON body */ }
+  return new ColdReportError(fallback, null, null, res.status);
+}
+
+export interface ColdPlace {
+  warehouse: string;
+  floor: string;
+  lines: number;
+  kg: number;
+  previous_lines: number | null;
+  previous_kg: number | null;
+  /** Adjustments / transfers there dated on or after the report day: added on top. */
+  postings_since: number;
+  postings_net_kg: number;
+  /** After apply only: Stock Take's figure for the store, read back. */
+  stock_take_kg?: number;
+}
+
+export interface ColdNotLoadedStore {
+  unit: string;
+  location: string;
+  lines: number;
+  kg: number;
+  rows: number[];
+}
+
+export interface ColdZeroedArticle {
+  warehouse: string;
+  floor_name: string;
+  item_name: string;
+  stock_type: string;
+  remark: string;
+}
+
+interface ColdReportSummary {
+  entry_id: string;
+  day: string;
+  as_on: string;
+  sheet: string;
+  source: string;
+  report_kg: number;
+  lines: number;
+  kg: number;
+  a185_cold: { lines: number; kg: number };
+  zero_kg_lines: number;
+  off_grade: string;
+  not_loaded_stores: ColdNotLoadedStore[];
+  places: ColdPlace[];
+  zeroed: ColdZeroedArticle[];
+  unknown_articles: string[];
+}
+
+export interface ColdReportPreview extends ColdReportSummary {
+  token: string;
+  previous_load: { entry_id: string; day: string } | null;
+  mail_to: string[];
+}
+
+export interface ColdMailResult {
+  status: "sent" | "not_configured" | "no_recipients" | "dry_run" | "failed";
+  error?: string;
+  subject?: string;
+  to?: string[];
+  sent_at?: string;
+  images?: { name: string; rows: number; kg: number; value: number | null }[];
+}
+
+export interface ColdReportApplied extends ColdReportSummary {
+  loaded_at: string;
+  uploaded_by: string;
+  file_kept: boolean;
+  mail: ColdMailResult;
+}
+
+export interface ColdReportLoad {
+  entry_id: string;
+  day: string;
+  entered_by: string | null;
+  lines: number;
+  zeroed: number;
+  kg: number;
+  /** False for loads made by script: no file kept, so no resend. */
+  uploaded: boolean;
+  source: string | null;
+  uploaded_by: string | null;
+  loaded_at: string | null;
+  last_mail: { at: string; by: string; status: ColdMailResult["status"]; error: string | null;
+               sent_at: string | null; to: number; resend?: boolean } | null;
+}
+
+export async function previewColdReport(file: File): Promise<ColdReportPreview> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await apiFetch(`${TXN_BASE}/cold-report/preview`, { method: "POST", body: fd });
+  if (!res.ok) throw await coldError(res, `Preview HTTP ${res.status}`);
+  return (await res.json()) as ColdReportPreview;
+}
+
+export async function applyColdReport(token: string): Promise<ColdReportApplied> {
+  const res = await apiFetch(`${TXN_BASE}/cold-report/apply`, {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) throw await coldError(res, `Load HTTP ${res.status}`);
+  return (await res.json()) as ColdReportApplied;
+}
+
+export async function resendColdReportMail(entryId: string): Promise<{ entry_id: string; mail: ColdMailResult }> {
+  const res = await apiFetch(`${TXN_BASE}/cold-report/${encodeURIComponent(entryId)}/mail`, { method: "POST" });
+  if (!res.ok) throw await coldError(res, `Mail HTTP ${res.status}`);
+  return (await res.json()) as { entry_id: string; mail: ColdMailResult };
+}
+
+export async function fetchColdReportHistory(signal?: AbortSignal): Promise<ColdReportLoad[]> {
+  const res = await apiFetch(`${TXN_BASE}/cold-report/history`, { signal });
+  if (!res.ok) throw await coldError(res, `History HTTP ${res.status}`);
+  return ((await res.json()) as { loads: ColdReportLoad[] }).loads;
+}

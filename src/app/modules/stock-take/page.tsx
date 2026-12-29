@@ -116,6 +116,9 @@ export default function StockTakeLandingPage() {
   // is UX only -- app/db/102_stock_take_rbac.sql plus require_permission on every
   // endpoint is the actual boundary.
   const canView = useHasPermission("stock_take");
+  // Inventory managers and admins (stock_take / upload, migration 164): load the
+  // Savla / Rishi cold storage report and send the stock summary mail.
+  const canUploadCold = useHasPermission("stock_take", null, null, "upload");
 
   const [data, setData] = useState<LatestStockResponse | null>(null);
   const [options, setOptions] = useState<StockTakeFilterOptions | null>(null);
@@ -390,6 +393,15 @@ export default function StockTakeLandingPage() {
               >
                 Daily floor checks
               </button>
+              {canUploadCold && (
+                <button
+                  onClick={() => router.push("/modules/stock-take/cold-report")}
+                  title="Upload the Savla / Rishi cold storage report: updates the cold stores' stock, then sends the stock summary mail"
+                  className="h-8 px-3 rounded-[2px] border border-[var(--aws-border-strong)] bg-white text-[13px] font-medium hover:border-[var(--aws-orange)]"
+                >
+                  Cold storage report
+                </button>
+              )}
               {/* Current stock as on screen, per warehouse and floor — every
                   warehouse including the cold stores, and every floor. */}
               <button
