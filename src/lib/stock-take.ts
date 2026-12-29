@@ -76,6 +76,14 @@ export interface StockTakeTotals {
    *  total_weight — this says how much of the figure is rejection stock. */
   off_grade_weight: number;
   off_grade_items: number;
+  /** Stock on hand: a line below zero counts as nil instead of cancelling
+   *  stock on other lines (total_weight is the signed net). Optional so the
+   *  page still reads an older backend; fall back to total_weight. */
+  on_hand_weight?: number;
+  off_grade_on_hand_weight?: number;
+  /** Lines below zero — posting errors, e.g. issued twice — and their kg (≤ 0). */
+  below_zero_weight?: number;
+  below_zero_items?: number;
 }
 
 export interface LatestStockResponse {

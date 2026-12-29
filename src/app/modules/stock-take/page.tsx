@@ -311,6 +311,18 @@ export default function StockTakeLandingPage() {
   }
 
   const totals = data?.totals;
+  // Stock on hand, not the signed net: a line below zero (issued twice, or
+  // issued before its receipt was entered) would otherwise cancel real stock on
+  // other lines — W202 Store read 202.20 kg while its lines held 2,271.72. An
+  // older backend sends no on-hand figure, so fall back to the net.
+  const onHandKg = totals ? (totals.on_hand_weight ?? totals.total_weight) : 0;
+  const offGradeOnHandKg = totals ? (totals.off_grade_on_hand_weight ?? totals.off_grade_weight) : 0;
+  const belowZeroItems = totals?.below_zero_items ?? 0;
+
+  /** Lowest current stock first, so the lines below zero head the table. */
+  function showBelowZeroFirst() {
+    changeQuery(() => { setSortBy("totalWeight"); setSortOrder("asc"); });
+  }
   const hasRows = (data?.items.length ?? 0) > 0;
   // Checked before the "no data" wording, which blames the server's database: a
   // date earlier than the first record comes back the same way.
@@ -442,15 +454,31 @@ export default function StockTakeLandingPage() {
               {[
                 { label: "Items", value: totals ? formatNumber(totals.items, 0) : "—" },
                 // Counted (kg) and Adjustments (kg) tiles hidden with the columns.
-                { label: viewingPast ? "Stock on that day (kg)" : "Current stock (kg)", value: totals ? formatNumber(totals.total_weight) : "—" },
+                {
+                  label: viewingPast ? "Stock on that day (kg)" : "Current stock (kg)",
+                  value: totals ? formatNumber(onHandKg) : "—",
+                  // Lines below zero are left out of the figure, and said so
+                  // here rather than hidden; the click lists them first.
+                  hint: totals && belowZeroItems > 0 ? (
+                    <button
+                      type="button"
+                      onClick={showBelowZeroFirst}
+                      title="Sort by current stock, lowest first, to see these lines at the top"
+                      className="text-left text-[#b3261e] hover:underline"
+                    >
+                      Leaves out {formatNumber(belowZeroItems, 0)} {belowZeroItems === 1 ? "line" : "lines"} below
+                      zero ({formatNumber(totals.below_zero_weight ?? 0)} kg) · net {formatNumber(totals.total_weight)}
+                    </button>
+                  ) : undefined,
+                },
                 // Already counted inside Current stock — off grade is a separate
                 // line per article, not a deduction — so it is shown as a share
                 // of it rather than as another addend.
                 {
                   label: "Off grade (kg)",
-                  value: totals ? formatNumber(totals.off_grade_weight) : "—",
-                  hint: totals && totals.total_weight > 0
-                    ? `${formatNumber((totals.off_grade_weight / totals.total_weight) * 100, 1)}% of ${viewingPast ? "stock" : "current"} · ${formatNumber(totals.off_grade_items, 0)} lines`
+                  value: totals ? formatNumber(offGradeOnHandKg) : "—",
+                  hint: totals && onHandKg > 0
+                    ? `${formatNumber((offGradeOnHandKg / onHandKg) * 100, 1)}% of ${viewingPast ? "stock" : "current"} · ${formatNumber(totals.off_grade_items, 0)} lines`
                     : undefined,
                 },
               ].map((s) => (
