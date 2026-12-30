@@ -1089,8 +1089,9 @@ export function SelectedArticlesPanel({
                     </td>
                     <td className={`${SEL_TD} truncate text-[var(--text-primary)]`} title={g.customer ?? ""}>
                       {g.customer || "—"}
+                      {/* Its own line: a long customer name would truncate it away. */}
                       {isProjectionRow(g.rows[0]) && (
-                        <span className="ml-1.5 text-[11px] font-semibold text-[var(--aws-orange)]">
+                        <span className="block text-[11px] font-semibold text-[var(--aws-orange)]">
                           Projection {g.rows[0].projection_id} — no SO yet
                         </span>
                       )}

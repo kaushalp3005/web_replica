@@ -32,6 +32,8 @@ import { SalesInvoiceResult } from "@/lib/salesInvoiceResult";
 import { fetchFulfillmentsBySoLines, fmtKg, fmtUnits, syncFulfillmentNow, type FulfillmentRow } from "@/lib/fulfillment";
 import { usePlanBuilder, SelectedArticlesPanel } from "@/lib/planBuilder";
 import { CreatedPlansPanel } from "@/lib/createdPlansPanel";
+import { toProjectionRow } from "@/lib/projectionOrdersRules";
+import { ProjectionsSection } from "./_ProjectionsSection";
 import {
   loadSoListCache,
   saveSoListCache,
@@ -1221,6 +1223,24 @@ export default function SoCreationPage() {
         onPage={(p) => setPage(p)}
         loading={listLoading}
       />
+
+      {/* Projections beside the SOs: tick one to make a process order before its
+          SO comes in (it gets a card of its own above); Link SO later hands
+          that order to the SOs. Reloads after a process order is created. */}
+      {canCreatePlan ? (
+        <ProjectionsSection
+          entity={company}
+          selectedIds={pb.selectedIds}
+          onToggle={(p, checked) => {
+            if (checked) pb.selectRow(toProjectionRow(p, company.toLowerCase()));
+            else pb.deselect(-p.projection_id);
+          }}
+          reloadKey={syncVersion}
+          seesCost={seesCost}
+          // A link moves kg onto SOs: their pending kg drops, refetch it.
+          onLinked={() => setSyncVersion((v) => v + 1)}
+        />
+      ) : null}
     </SoChrome>
   );
 }
