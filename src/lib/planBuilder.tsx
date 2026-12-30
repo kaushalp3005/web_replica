@@ -43,6 +43,9 @@ import {
 import { GRID_HEAD_ROW, GRID_TABLE, GRID_TD, GRID_TH, GRID_WRAP } from "@/lib/gridTable";
 import { friendlyApiError } from "@/lib/apiErrors";
 import { cardsToReloadBom } from "@/lib/planBuilderBom";
+import { lineLinks, planGroupKey } from "@/lib/planBuilderLines";
+import { fetchProjectionBom } from "@/lib/projectionOrders";
+import { defaultPcs, isProjectionRow } from "@/lib/projectionOrdersRules";
 import {
   PRODUCTION_FLOORS, allowedFloorsFor as allowedFloorsIn, bomDefaultFloor, bomFloorsOffered, normaliseFloor, type FloorRule,
 } from "@/lib/floorChoices";
@@ -555,7 +558,9 @@ export function usePlanBuilder(opts: {
       return nm;
     });
     try {
-      const data = await fetchFulfillmentDetail(id);
+      // A projection card's id is -projection_id (projectionOrdersRules): its BOM
+      // comes from the projection's article, in the same shape as an SO row's.
+      const data = id < 0 ? await fetchProjectionBom(-id) : await fetchFulfillmentDetail(id);
       const routes = data.bom?.process_routes ?? [];
       const sorted = [...routes].sort(
         (a, b) => (a.step_number ?? 0) - (b.step_number ?? 0),
@@ -593,11 +598,17 @@ export function usePlanBuilder(opts: {
           uom: (l.uom as string | null) ?? null,
           is_removed: (l.is_removed as boolean | null) ?? false,
         }));
+      const packSizeKg = (data.bom as { pack_size_kg?: number | null } | undefined)?.pack_size_kg ?? null;
       setCardCfg((m) => {
         const nm = new Map(m);
         const prev = m.get(id) ?? {};
+        // A projection has no pcs of its own: default them from the BOM's pack size.
+        const projectionPcs = id < 0 && prev.qty_units == null
+          ? defaultPcs(prev.qty_kg ?? toNum(selectedRowsCacheRef.current.get(id)?.pending_qty_kg), packSizeKg)
+          : null;
         nm.set(id, {
           ...prev,
+          ...(projectionPcs != null && projectionPcs > 0 ? { qty_units: projectionPcs } : {}),
           steps: prev.factory
             ? seedStepFloors(steps, bomFloors, allowedFloorsFor(scope, prev.factory, { anyFloorInFactory }))
             : steps,
@@ -657,7 +668,7 @@ export function usePlanBuilder(opts: {
     async (id: number, lines: CreateBomLineInput[]): Promise<boolean> => {
       const row = selectedRowsCacheRef.current.get(id);
       const fg = row?.fg_sku_name?.trim();
-      const ent = (row?.entity || "").toLowerCase();
+      const ent = (row?.entity || entity || "").toLowerCase();
       if (!fg) { onToast("Missing SKU name — cannot create BOM."); return false; }
       if (ent !== "cfpl" && ent !== "cdpl") {
         onToast("Missing/invalid entity (cfpl|cdpl) — cannot create BOM.");
@@ -674,7 +685,7 @@ export function usePlanBuilder(opts: {
         return false;
       }
     },
-    [ensureStepsLoaded, onToast],
+    [ensureStepsLoaded, onToast, entity],
   );
 
   const onCreatePlan = useCallback(async () => {
@@ -792,7 +803,8 @@ export function usePlanBuilder(opts: {
           // count; fall back to a kg-derived integer for by-weight SKUs. Do NOT
           // send null/0 (create_plan would reject the whole plan).
           planned_qty_units: qtyUnitsRaw > 0 ? Math.round(qtyUnitsRaw) : Math.max(1, Math.round(qtyKg)),
-          linked_so_fulfillment_ids: [r.fulfillment_id],
+          // An SO card links its SO row; a projection card names its projection.
+          ...lineLinks(r),
           deadline_date: deadline ?? undefined,
           ...(stepsPayload ? { steps: stepsPayload } : {}),
           ...(firstFloored?.floor ? { area: firstFloored.floor } : {}),
@@ -801,14 +813,15 @@ export function usePlanBuilder(opts: {
 
       // Group selected cards into plans by (warehouse, SKU):
       //   rule 1 — same SKU (same warehouse) merges into ONE plan;
-      //   rule 2 — same SKU across DIFFERENT warehouses splits into separate plans.
+      //   rule 2 — same SKU across DIFFERENT warehouses splits into separate plans;
+      //   rule 3 — a projection card always gets its own plan (planGroupKey).
       // SKU key is trimmed + lower-cased so trivial whitespace/case differences
       // don't split a group; the line still carries the original SKU name.
       const groups = new Map<string, { warehouse: string; rows: FulfillmentRow[] }>();
       for (const r of selectedRows) {
         const factory = cardCfgRef.current.get(r.fulfillment_id)!.factory as FactoryCode;
         const warehouse = FACTORY_TO_WAREHOUSE[factory];
-        const key = `${warehouse} ${(r.fg_sku_name ?? "").trim().toLowerCase()}`;
+        const key = planGroupKey(r, warehouse);
         const g = groups.get(key);
         if (g) g.rows.push(r);
         else groups.set(key, { warehouse, rows: [r] });
@@ -1076,6 +1089,11 @@ export function SelectedArticlesPanel({
                     </td>
                     <td className={`${SEL_TD} truncate text-[var(--text-primary)]`} title={g.customer ?? ""}>
                       {g.customer || "—"}
+                      {isProjectionRow(g.rows[0]) && (
+                        <span className="ml-1.5 text-[11px] font-semibold text-[var(--aws-orange)]">
+                          Projection {g.rows[0].projection_id} — no SO yet
+                        </span>
+                      )}
                     </td>
                     <td className={SEL_TD}>
                       <span className="inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full bg-[var(--surface-divider)] text-[11px] font-bold text-[var(--text-primary)] tabular-nums">

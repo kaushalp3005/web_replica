@@ -262,6 +262,8 @@ export interface CreatePlanLine {
   planned_qty_kg: number;
   planned_qty_units: number;
   linked_so_fulfillment_ids: number[];
+  /** Made against a projection (no SO yet): the server takes the kg off it. */
+  projection_id?: number;
   steps?: CreatePlanStep[];
   area?: string | null;
   deadline_date?: string | null;     // YYYY-MM-DD
@@ -290,8 +292,11 @@ export async function createPlan(body: CreatePlanBody): Promise<CreatePlanRespon
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
-      const j = (await res.json()) as { detail?: string };
-      if (j.detail) detail = j.detail;
+      // The server's error handler answers {error, message, details}; an older
+      // or pre-handler answer is {detail: "…"}.
+      const j = (await res.json()) as { detail?: unknown; message?: unknown };
+      if (typeof j.message === "string" && j.message) detail = j.message;
+      else if (typeof j.detail === "string" && j.detail) detail = j.detail;
     } catch { /* non-JSON */ }
     throw new Error(detail);
   }
