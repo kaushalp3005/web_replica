@@ -62,8 +62,9 @@ export class ProjectionApiError extends Error {
 }
 
 // The server's error handler answers {error, message, details}; a route that
-// raised before it answers {detail: …}. Both are read.
-async function fail(res: Response, fallback: string): Promise<never> {
+// raised before it answers {detail: …}. Both are read. `forbidden` is what a
+// 403 says (the other calls on ProjectionApiError, projectionOrders, pass their own).
+export async function failWith(res: Response, fallback: string, forbidden: string): Promise<never> {
   let code = "", message = fallback, details: Record<string, unknown> = {};
   try {
     const data = (await res.json()) as {
@@ -84,8 +85,12 @@ async function fail(res: Response, fallback: string): Promise<never> {
   } catch {
     /* not JSON: keep the fallback */
   }
-  if (res.status === 403) message = "You don't have permission for this in Projections. Ask an administrator.";
+  if (res.status === 403) message = forbidden;
   throw new ProjectionApiError(res.status, code, message, details);
+}
+
+function fail(res: Response, fallback: string): Promise<never> {
+  return failWith(res, fallback, "You don't have permission for this in Projections. Ask an administrator.");
 }
 
 export async function listProjections(
