@@ -39,6 +39,8 @@ check("toProjectionRow fields", {
   delivery_deadline: null, projection_id: 41000001,
 });
 check("a projection row is one", isProjectionRow(row), true);
+check("the article master's uom goes on the row", toProjectionRow({ ...P, sku_uom_kg: 0.5 }, "CFPL").sku_uom_kg, 0.5);
+check("no uom in the master: none on the row", toProjectionRow({ ...P, sku_uom_kg: null }, "CFPL").sku_uom_kg, null);
 check("an SO row is not", isProjectionRow({ fulfillment_id: 77, so_number: "SO-1" }), false);
 check("nothing is not", isProjectionRow(null), false);
 

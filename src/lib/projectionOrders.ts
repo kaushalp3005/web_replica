@@ -47,6 +47,8 @@ export interface ProjectionWithOrders {
   created_at: string | null;
   ordered_kg: number;
   remaining_kg: number;
+  /** The article's all_sku.uom: kg in one pc (null = none in the master). */
+  sku_uom_kg: number | null;
   orders: ProjectionOrder[];
 }
 

@@ -23,11 +23,13 @@ export function lineLinks(row: FulfillmentRow): { linked_so_fulfillment_ids: num
 }
 
 // ── Pcs ──────────────────────────────────────────────────────────────────
-// A projection has no pcs of its own. Its card's row gets the BOM's pack size
-// when the BOM loads (pack_size_kg: absent = not loaded yet or the load failed,
-// null = the BOM has none), and its pcs are worked out from the kg whenever
-// they are needed, so a Reset, a cleared cell or a new kg never leaves the
-// order going with pcs = kg.
+// A projection has no pcs of its own. Its card's pcs are its kg ÷ the article
+// master's uom (all_sku.uom, kg in one pc, which comes with the projection
+// list as sku_uom_kg). Only when the master has no uom for the article are
+// they kg ÷ the BOM's pack size, which the row gets when the BOM loads
+// (pack_size_kg: absent = not loaded yet or the load failed, null = the BOM
+// has none). They are worked out from the kg whenever they are needed, so a
+// Reset, a cleared cell or a new kg never leaves the order going with pcs = kg.
 
 function num(v: unknown): number {
   const n = typeof v === "number" ? v : typeof v === "string" ? Number(v.trim()) : NaN;
@@ -35,9 +37,12 @@ function num(v: unknown): number {
 }
 
 /** The pcs a card shows and orders when none are typed, for `kg`: an SO row's
- *  pending pcs; a projection's kg ÷ its BOM's pack size. null = none known. */
+ *  pending pcs; a projection's kg ÷ its article's all_sku uom, else ÷ its
+ *  BOM's pack size. null = none known. */
 export function defaultCardPcs(row: FulfillmentRow, kg: number): number | null {
-  if (isProjectionRow(row)) return defaultPcs(kg, row.pack_size_kg as number | null | undefined);
+  if (isProjectionRow(row)) {
+    return defaultPcs(kg, row.sku_uom_kg) ?? defaultPcs(kg, row.pack_size_kg as number | null | undefined);
+  }
   const units = num(row.pending_qty_units);
   return units > 0 ? units : null;
 }
@@ -49,22 +54,23 @@ export function linePcs(row: FulfillmentRow, typedPcs: number | null | undefined
   return pcs > 0 ? Math.round(pcs) : Math.max(1, Math.round(kg));
 }
 
-/** Projection cards whose order can't be made yet: no pcs typed, and their
- *  BOM (so their pack size) hasn't loaded. */
+/** Projection cards whose order can't be made yet: no pcs typed, no uom in
+ *  the article master, and their BOM (so their pack size) hasn't loaded. */
 export function pcsNotReady(
   rows: FulfillmentRow[],
   typedPcs: (id: number) => number | null | undefined,
 ): ProjectionRow[] {
   return rows.filter((r): r is ProjectionRow => {
-    if (!isProjectionRow(r) || r.pack_size_kg !== undefined) return false;
+    if (!isProjectionRow(r) || num(r.sku_uom_kg) > 0 || r.pack_size_kg !== undefined) return false;
     const typed = typedPcs(r.fulfillment_id);
     return !(typed != null && typed > 0);
   });
 }
 
 export function pcsNotReadyMessage(rows: ProjectionRow[]): string {
-  const first = `Projection ${rows[0].projection_id}: its BOM hasn't loaded, so its pcs can't be ` +
-    "worked out. Wait for it, press Refresh on its card, or type the pcs.";
+  const first = `Projection ${rows[0].projection_id}: its article has no UOM in the article master ` +
+    "and its BOM hasn't loaded, so its pcs can't be worked out. Wait for the BOM, press Refresh " +
+    "on its card, or type the pcs.";
   return rows.length > 1 ? `${first} (+${rows.length - 1} more)` : first;
 }
 

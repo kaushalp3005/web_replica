@@ -45,6 +45,20 @@ const soWithPcs = { ...soRow(77), pending_qty_kg: 100, pending_qty_units: 200 };
 
 check("a projection's pcs are kg ÷ pack size", defaultCardPcs(loaded(41000001, 0.5), 300), 600);
 check("a projection whose BOM hasn't loaded has no pcs yet", defaultCardPcs(proj(41000001), 300), null);
+
+// The article master's uom (all_sku.uom, kg in one pc) comes with the
+// projection list, so the pcs are there before the BOM loads; the BOM's pack
+// size is used only when the master has no uom for the article.
+const withUom = (pid: number, uom: number | null) => toProjectionRow(
+  { projection_id: pid, customer_name: "HW Wellness", article_name: "Almond Classic 500g", remaining_kg: 300,
+    sku_uom_kg: uom }, "cfpl");
+check("a projection's pcs are kg ÷ its all_sku uom", defaultCardPcs(withUom(41000001, 0.5), 300), 600);
+check("the uom wins over the BOM's pack size",
+      defaultCardPcs({ ...withUom(41000001, 0.5), pack_size_kg: 0.25 }, 300), 600);
+check("no uom in the master: the BOM's pack size", defaultCardPcs({ ...withUom(41000001, null), pack_size_kg: 0.25 }, 300), 1200);
+check("no pcs typed: kg ÷ uom, and a new kg moves them", linePcs(withUom(41000001, 0.5), undefined, 150), 300);
+check("a projection with a uom can go before its BOM loads", pcsNotReady([withUom(41000001, 0.5)], () => undefined).length, 0);
+check("no uom and no BOM yet: it waits", pcsNotReady([withUom(41000001, null)], () => undefined).length, 1);
 check("a projection whose BOM has no pack size has no pcs", defaultCardPcs(loaded(41000001, null), 300), null);
 check("an SO row's pcs are its pending pcs", defaultCardPcs(soWithPcs, 50), 200);
 
@@ -63,8 +77,8 @@ check("typed pcs make it ready", pcsNotReady([proj(41000001)], () => 600).length
 check("a loaded BOM without a pack size is ready (pcs = kg)", pcsNotReady([loaded(41000001, null)], typedNone).length, 0);
 check("the refusal names the projection and the way out",
       pcsNotReadyMessage([proj(41000001)]),
-      "Projection 41000001: its BOM hasn't loaded, so its pcs can't be worked out. " +
-      "Wait for it, press Refresh on its card, or type the pcs.");
+      "Projection 41000001: its article has no UOM in the article master and its BOM hasn't " +
+      "loaded, so its pcs can't be worked out. Wait for the BOM, press Refresh on its card, or type the pcs.");
 check("more than one is counted", pcsNotReadyMessage([proj(41000001), proj(41000002)]).endsWith(" (+1 more)"), true);
 
 // ── A BOM load that finishes after its card was unticked ─────────────────

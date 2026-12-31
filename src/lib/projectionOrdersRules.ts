@@ -13,8 +13,14 @@ import type { FulfillmentRow } from "./fulfillment.ts";
 const STEP = 0.0005;
 
 /** A builder row made from a projection: fulfillment_id is -projection_id.
- *  pack_size_kg is set when its BOM loads (null = the BOM has none). */
-export type ProjectionRow = FulfillmentRow & { projection_id: number; pack_size_kg?: number | null };
+ *  sku_uom_kg is the article master's uom (all_sku.uom, kg in one pc; null =
+ *  none), which gives the card its pcs. pack_size_kg is set when its BOM loads
+ *  (null = the BOM has none) and is used only when there is no uom. */
+export type ProjectionRow = FulfillmentRow & {
+  projection_id: number;
+  sku_uom_kg?: number | null;
+  pack_size_kg?: number | null;
+};
 
 /** What toProjectionRow reads of a listed projection. */
 export interface ProjectionSource {
@@ -22,6 +28,8 @@ export interface ProjectionSource {
   customer_name: string;
   article_name: string;
   remaining_kg: number;
+  /** all_sku.uom of the article: kg in one pc (null = none in the master). */
+  sku_uom_kg?: number | null;
 }
 
 /** A ticked SO row (projectionOrders' SoCandidate fits); amounts may come as text. */
@@ -74,13 +82,15 @@ export function toProjectionRow(p: ProjectionSource, entity: string): Projection
     pending_qty_units: null,
     delivery_deadline: null,
     projection_id: p.projection_id,
+    sku_uom_kg: p.sku_uom_kg ?? null,
   };
 }
 
 /** Ticking (or unticking) a projection on SO Creation. A ticked projection's
- *  BOM is loaded straight away, not only when its card is expanded: the BOM's
- *  pack size gives the card its pcs (kg ÷ pack size), and Create refuses a
- *  projection card whose BOM hasn't loaded (planBuilderLines.pcsNotReady). */
+ *  BOM is loaded straight away, not only when its card is expanded: its pcs
+ *  are kg ÷ the article master's uom, and when the master has none, kg ÷ the
+ *  BOM's pack size, so Create refuses such a card until its BOM has loaded
+ *  (planBuilderLines.pcsNotReady). */
 export function toggleProjection(
   pb: {
     selectRow: (row: ProjectionRow) => void;
@@ -97,7 +107,8 @@ export function toggleProjection(
   void pb.ensureStepsLoaded(id);
 }
 
-/** Pcs for `kg` at the BOM's pack size, or null when it has none. */
+/** Pcs for `kg` at `packSizeKg` kg in one pc (the article master's uom or the
+ *  BOM's pack size), or null when that is missing or 0. */
 export function defaultPcs(kg: number, packSizeKg: number | null | undefined): number | null {
   const pack = num(packSizeKg);
   return pack > 0 ? Math.round(num(kg) / pack) : null;

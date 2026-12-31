@@ -601,9 +601,10 @@ export function usePlanBuilder(opts: {
           is_removed: (l.is_removed as boolean | null) ?? false,
         }));
       const packSizeKg = (data.bom as { pack_size_kg?: number | null } | undefined)?.pack_size_kg ?? null;
-      // A projection has no pcs of its own: its card's pcs are its kg ÷ this
-      // pack size (planBuilderLines.defaultCardPcs). Kept on the row, not as
-      // typed pcs, so a Reset or a new kg works them out again.
+      // A projection has no pcs of its own: its card's pcs are its kg ÷ the
+      // article master's uom, or ÷ this pack size when the master has none
+      // (planBuilderLines.defaultCardPcs). Kept on the row, not as typed pcs,
+      // so a Reset or a new kg works them out again.
       if (id < 0) {
         setSelectedRowsCache((m) => updateIfPresent(m, id, (row) => ({ ...row, pack_size_kg: packSizeKg })));
       }
