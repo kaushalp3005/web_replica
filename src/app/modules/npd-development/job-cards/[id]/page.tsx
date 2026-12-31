@@ -20,8 +20,10 @@ import {
   type DevJobCard, type DevLine, type DevPhase, type DevPhaseCompleteBody, type PromoteGate,
   type DevArticle, type DevJobCardCloseBody, type DevJobCardDetailsInput, type DevDispatch,
 } from "@/lib/npd-dev";
+import { articleBlockers } from "@/lib/npd-form-blockers";
+import { FormBlockers } from "@/components/FormBlockers";
 import {
-  ArticleEditor, articleToDraft, draftToInput, emptyArticle, articlesValid,
+  ArticleEditor, articleToDraft, draftToInput, emptyArticle, articlesValid, articleChecks,
   type ArticleDraft, type DraftLine,
 } from "../../_article-editor";
 import { DevJcStatusPill } from "../../../sample/_shared";
@@ -605,6 +607,8 @@ export default function DevJobCardDetailPage() {
                           onRemove={() => removeArticleDraft(a.uid)} canRemove={articleDrafts.length > 1} />
                       ))}
                     </div>
+                    <FormBlockers className="mt-3" lead="Before the articles can be saved"
+                      items={articleBlockers(articleChecks(articleDrafts))} />
                     <div className="mt-3 flex items-center gap-2">
                       <button type="button" onClick={addArticleDraft}
                         className="h-8 px-3 rounded-[2px] border border-[var(--aws-border-strong)] bg-white text-[12px] hover:bg-[var(--surface-subtle)]">+ Add article</button>

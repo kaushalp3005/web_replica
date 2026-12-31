@@ -14,12 +14,14 @@ import { useRequireAuth, useUserInitial, useHasPermission } from "@/lib/user";
 import { WAREHOUSES, getRequisition, listRequisitions, type Requisition, type Warehouse } from "@/lib/sample";
 import { linkCandidates, linkLabel, LINKABLE_STATUSES } from "@/lib/npd-link";
 import { createDevJobCard } from "@/lib/npd-dev";
+import { devCardBlockers } from "@/lib/npd-form-blockers";
+import { FormBlockers } from "@/components/FormBlockers";
 import {
   FormSection, ReviewRow, UomSelect,
   BillingFields, billingError, billingPayload, billingFrom, EMPTY_BILLING, type BillingValue,
 } from "../../../sample/_form";
 import {
-  ArticleEditor, emptyArticle, articleQty, articlesValid, articlesTotalQty, draftToInput,
+  ArticleEditor, emptyArticle, articleQty, articleChecks, articlesTotalQty, draftToInput,
   type ArticleDraft, type DraftLine,
 } from "../../_article-editor";
 
@@ -131,7 +133,13 @@ export default function NewDevJobCardPage() {
     setArticles((prev) => prev.map((a) => (a.uid === uid ? { ...a, lines: fn(a.lines) } : a)));
   }
 
-  const canCreate = !!title.trim() && articlesValid(articles) && !billingError(billing);
+  // What the card still needs. Empty is what enables Create draft, and the list is shown
+  // beside the button: the button alone gave no reason, and a recipe on every article and
+  // distinct article names are not marked anywhere else on the page.
+  const blockers = devCardBlockers({
+    title, articles: articleChecks(articles), billingError: billingError(billing),
+  });
+  const canCreate = blockers.length === 0;
   const totalQty = articlesTotalQty(articles);
 
   async function save() {
@@ -310,6 +318,16 @@ export default function NewDevJobCardPage() {
             ))}
           </ul>
         </FormSection>
+
+        {/* Why Create draft is not available yet. The permission is read from the saved
+            sign-in, which is empty until after mount. */}
+        {mounted && !canCreateJc ? (
+          <div role="status" className="mt-5 rounded-md border border-[#fde68a] bg-[#fef9c3] px-3 py-2.5 text-[13px] text-[#854d0e]">
+            Your login can&rsquo;t create development job cards, so Create draft stays off whatever is filled in. Ask an admin for the NPD team role.
+          </div>
+        ) : (
+          <FormBlockers className="mt-5" lead="Before the draft can be created" items={blockers} />
+        )}
 
         {/* Actions */}
         <div className="flex items-center gap-2 mt-5">

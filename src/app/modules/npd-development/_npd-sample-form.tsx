@@ -21,9 +21,11 @@ import {
 } from "@/lib/sample";
 import {
   FormSection, BillingFields, billingError, billingPayload, EMPTY_BILLING, type BillingValue,
-  TargetArticlesEditor, targetsValid, targetsPayload, EMPTY_TARGET, type TargetRow,
+  TargetArticlesEditor, targetsPayload, EMPTY_TARGET, type TargetRow,
 } from "../sample/_form";
 import { dispatchDateError, todayLocalISO } from "@/lib/npd-link";
+import { npdRequestBlockers } from "@/lib/npd-form-blockers";
+import { FormBlockers } from "@/components/FormBlockers";
 
 const PURPOSE_OPTIONS: { value: PurposeTag; label: string }[] = [
   { value: "CUSTOMER_DISPLAY", label: "Customer display" },
@@ -65,6 +67,9 @@ export function NpdSampleForm({ defaultType, heading }: {
   // the approval gate and the request's mail trail to that specific person.
   const [reqUserId, setReqUserId] = useState<number | "">("");
   const [reqOptions, setReqOptions] = useState<BusinessHead[]>([]);
+  // The list has answered (it comes back empty on any failure). Until then an empty
+  // picker is "still loading", not "nobody to choose".
+  const [reqOptionsLoaded, setReqOptionsLoaded] = useState(false);
   // Sales POC — defaults to the signed-in user and stays editable. "" means "unchanged",
   // which the server reads as "default to me".
   const [salesPocId, setSalesPocId] = useState<number | "">("");
@@ -89,7 +94,8 @@ export function NpdSampleForm({ defaultType, heading }: {
     listBusinessHeads().then((bhs) => {
       if (cancelled) return;
       setReqOptions(bhs);
-    }).catch(() => { /* leave empty — the placeholder prompts a selection */ });
+      setReqOptionsLoaded(true);
+    }).catch(() => { if (!cancelled) setReqOptionsLoaded(true); });
     return () => { cancelled = true; };
   }, []);
 
@@ -136,12 +142,17 @@ export function NpdSampleForm({ defaultType, heading }: {
   const effectivePocId = typeof salesPocId === "number" && salesPocId > 0 ? salesPocId : meId;
   const bhIsPoc = typeof reqUserId === "number" && reqUserId > 0 && reqUserId === effectivePocId;
 
-  // Mandatory: ≥1 target (name + pcs>0 + weight>0), warehouse, company, customer.
+  // Mandatory: ≥1 target (name + pcs>0 + weight>0), warehouse, company, customer, and a
+  // business head (always chosen). What is still missing is listed beside the buttons —
+  // an empty list is what enables them.
   const dateErr = dispatchDateError(expectedDispatch);
-  const canSave =
-    !!warehouse && targetsValid(targets) && !dateErr &&
-    companyName.trim() !== "" && customerName.trim() !== "" && !billingError(billing) &&
-    requestorTeam.trim() !== "";   // a business head must always be chosen
+  const blockers = npdRequestBlockers({
+    warehouse, targets, businessHead: requestorTeam,
+    businessHeadsListed: reqOptionsLoaded ? reqOptions.length : null,
+    company: companyName, customer: customerName,
+    dateError: dateErr, billingError: billingError(billing),
+  });
+  const canSave = blockers.length === 0;
 
   async function save(submit: boolean) {
     if (!canSave || !warehouse) return;
@@ -227,9 +238,11 @@ export function NpdSampleForm({ defaultType, heading }: {
             {/* target articles — one or more products, each pcs × weight → qty */}
             <TargetArticlesEditor rows={targets} onChange={setTargets} />
 
-            {/* purpose / requestor / description (optional) */}
+            {/* purpose / business head / description. The heading used to end "(optional)",
+                which the business head is not — and nothing else said why the form would
+                not save without one. */}
             <div className="rounded-md border border-[var(--aws-border)] p-3">
-              <span className="block text-[12px] font-medium text-[var(--text-secondary)] mb-3">Purpose, requestor &amp; description (optional)</span>
+              <span className="block text-[12px] font-medium text-[var(--text-secondary)] mb-3">Purpose, business head &amp; description</span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* purpose */}
                 <div>
@@ -326,6 +339,16 @@ export function NpdSampleForm({ defaultType, heading }: {
             </div>
           </div>
         </FormSection>
+
+        {/* Why the save buttons are not available yet. The permission is read from the
+            saved sign-in, which is empty until after mount. */}
+        {mounted && !canCreateReq ? (
+          <div role="status" className="mt-5 rounded-md border border-[#fde68a] bg-[#fef9c3] px-3 py-2.5 text-[13px] text-[#854d0e]">
+            Your login can&rsquo;t raise sample requests, so the save buttons stay off whatever is filled in. Ask an admin for access.
+          </div>
+        ) : (
+          <FormBlockers className="mt-5" lead="Before this can be saved" items={blockers} />
+        )}
 
         {/* Actions */}
         <div className="flex items-center gap-2 mt-5">

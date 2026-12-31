@@ -6,6 +6,7 @@
 
 import { useRef, useState } from "react";
 import { getBomLines, type DevArticle, type DevArticleInput, type BomOption } from "@/lib/npd-dev";
+import { articleBlockers, type ArticleCheck } from "@/lib/npd-form-blockers";
 import { ArticlePicker, UomSelect, BomPicker } from "../sample/_form";
 
 export interface DraftLine {
@@ -42,14 +43,13 @@ export function articleQty(a: ArticleDraft): number {
     ? Number((p * w).toFixed(3)) : 0;
 }
 
-// Card needs a title; every article needs a name + a recipe (≥1 line — from a base BOM
-// OR built by hand; base BOM is optional) and not mid-seed, and names must be distinct
-// (each promotes into its own BOM keyed by name).
-export const articlesValid = (rows: ArticleDraft[]) => {
-  if (!(rows.length > 0 && rows.every((a) => a.name.trim() !== "" && a.lines.length > 0 && !a.seeding))) return false;
-  const names = rows.map((a) => a.name.trim());
-  return new Set(names).size === names.length;
-};
+// Every article needs a name + a recipe (≥1 line — from a base BOM OR built by hand; base
+// BOM is optional) and not mid-seed, and names must be distinct (each promotes into its
+// own BOM keyed by name). The rules, and the words for each, are in lib/npd-form-blockers:
+// the save buttons list what is outstanding instead of only greying out.
+export const articleChecks = (rows: ArticleDraft[]): ArticleCheck[] =>
+  rows.map((a) => ({ name: a.name, lineCount: a.lines.length, seeding: a.seeding }));
+export const articlesValid = (rows: ArticleDraft[]) => articleBlockers(articleChecks(rows)).length === 0;
 export const articlesTotalQty = (rows: ArticleDraft[]) => rows.reduce((s, a) => s + articleQty(a), 0);
 
 // Read model (DevArticle from the detail GET) → editable draft.
@@ -100,6 +100,8 @@ export function ArticleEditor({ index, article, uom, onChange, onLines, onRemove
   canRemove: boolean;
 }) {
   const [extName, setExtName] = useState("");
+  // Why the last base BOM pick came to nothing. The pick used to just vanish.
+  const [baseError, setBaseError] = useState<string | null>(null);
   const qty = articleQty(article);
   const baseCount = article.lines.filter((l) => l.fromBase).length;
   const baseSeqRef = useRef(0);
@@ -109,8 +111,12 @@ export function ArticleEditor({ index, article, uom, onChange, onLines, onRemove
   // dropped; a seq token ignores a stale fetch when the base BOM is re-selected fast.
   async function selectBase(b: BomOption | null) {
     const seq = ++baseSeqRef.current;
+    setBaseError(null);
     if (!b) {
-      onChange({ baseBomId: null, baseBomLabel: "" });
+      // seeding too: clearing while a recipe is still loading supersedes that fetch, which
+      // then returns without touching the flag — and a card with an article left "seeding"
+      // can never be saved.
+      onChange({ baseBomId: null, baseBomLabel: "", seeding: false });
       onLines((lines) => lines.filter((l) => !l.fromBase));
       return;
     }
@@ -124,9 +130,10 @@ export function ArticleEditor({ index, article, uom, onChange, onLines, onRemove
       }));
       onLines((lines) => [...baseLines, ...lines.filter((l) => !l.fromBase)]);
       onChange({ seeding: false });
-    } catch {
+    } catch (e) {
       if (seq !== baseSeqRef.current) return;
       onChange({ baseBomId: null, baseBomLabel: "", seeding: false });
+      setBaseError(e instanceof Error ? e.message : "the request failed");
     }
   }
 
@@ -192,11 +199,19 @@ export function ArticleEditor({ index, article, uom, onChange, onLines, onRemove
             : article.baseBomId != null ? `${baseCount} line(s) replicated into the trial recipe below — add ingredients on top.`
               : "Optional — pick one to replicate its recipe, or build the trial recipe from scratch below."}
         </p>
+        {baseError && (
+          <p className="mt-1 text-[12px] text-[var(--aws-error)]">
+            That BOM&apos;s recipe could not be loaded ({baseError}). Pick it again, or add the ingredients below.
+          </p>
+        )}
       </div>
 
       {/* trial recipe */}
       <div className="mt-3">
-        <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5">Trial recipe</label>
+        <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5">
+          Trial recipe <span className="text-[var(--aws-error)]">*</span>
+          <span className="font-normal text-[var(--text-muted)]"> (at least one ingredient)</span>
+        </label>
         <div className="space-y-3">
           <ArticlePicker onAdd={addLine} restrictItemType={["rm", "pm"]} />
           <div className="border border-dashed border-[var(--aws-border-strong)] rounded-md p-3 bg-[var(--surface-subtle)]">
