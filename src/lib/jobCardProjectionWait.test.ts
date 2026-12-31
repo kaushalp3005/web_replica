@@ -46,6 +46,9 @@ check("a wait without a usable id holds nothing",
 check("banner text names the projection",
   waitBannerText(76543210),
   "Waiting for an SO — projection 76543210. Stickers print after it is linked on SO Creation.");
+check("on the Packing card it says packing waits too",
+  waitBannerText(76543210, true),
+  "Waiting for an SO — projection 76543210. Packing and stickers wait until it is linked on SO Creation.");
 
 if (failures) { console.error(`${failures} check(s) failed`); process.exit(1); }
 console.log("all checks passed");

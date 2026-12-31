@@ -1488,7 +1488,7 @@ function ActionBar({ detail, onReload, reloading = false, onOpenTab }: {
       allowed: canStart,
       primary: true,
       held: packingHold.packing && packingHold.projectionId != null
-        ? waitBannerText(packingHold.projectionId)
+        ? waitBannerText(packingHold.projectionId, true)
         : undefined,
       onClick: () => callAction({
         confirmTitle: "Start Production",
@@ -2602,13 +2602,13 @@ function TabPanel({
 }
 
 // Amber banner on the tabs whose buttons wait for Link SO (lib/jobCardProjectionWait).
-function ProjectionWaitBanner({ projectionId }: { projectionId: number }) {
+function ProjectionWaitBanner({ projectionId, packing = false }: { projectionId: number; packing?: boolean }) {
   return (
     <div
       role="status"
       className="mb-3 px-3 py-2 rounded border text-[12px] bg-[#fff8e6] border-[#ffe69c] text-[#664d03]"
     >
-      {waitBannerText(projectionId)}
+      {waitBannerText(projectionId, packing)}
     </div>
   );
 }
@@ -2849,7 +2849,7 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
 
   return (
     <div className="space-y-4">
-      {hold.projectionId != null ? <ProjectionWaitBanner projectionId={hold.projectionId} /> : null}
+      {hold.projectionId != null ? <ProjectionWaitBanner projectionId={hold.projectionId} packing={hold.packing} /> : null}
       {/* Batch selector + LIVE accounting table, above the scanner. Batches come
           from GET …/batches (job_card_batch_v2 — the Accounting tab's batches);
           every kg column (input / output / loss / balance / is_balanced) is
@@ -6126,7 +6126,7 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
             assigned, on a closed or cancelled card, and on a completed card
             for anyone but an admin adding a missed batch. */}
         {packingHold && detail.projection_wait ? (
-          <ProjectionWaitBanner projectionId={detail.projection_wait.projection_id} />
+          <ProjectionWaitBanner projectionId={detail.projection_wait.projection_id} packing />
         ) : null}
         {openBatchOffered(detail.status, isAdmin) && canStartBatch ? (
           <div className="flex items-center gap-2 mb-3 flex-wrap">

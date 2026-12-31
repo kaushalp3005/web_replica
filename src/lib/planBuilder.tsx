@@ -43,9 +43,11 @@ import {
 import { GRID_HEAD_ROW, GRID_TABLE, GRID_TD, GRID_TH, GRID_WRAP } from "@/lib/gridTable";
 import { friendlyApiError } from "@/lib/apiErrors";
 import { cardsToReloadBom } from "@/lib/planBuilderBom";
-import { lineLinks, planGroupKey } from "@/lib/planBuilderLines";
+import {
+  defaultCardPcs, lineLinks, linePcs, pcsNotReady, pcsNotReadyMessage, planGroupKey, updateIfPresent,
+} from "@/lib/planBuilderLines";
 import { fetchProjectionBom } from "@/lib/projectionOrders";
-import { defaultPcs, isProjectionRow } from "@/lib/projectionOrdersRules";
+import { isProjectionRow } from "@/lib/projectionOrdersRules";
 import {
   PRODUCTION_FLOORS, allowedFloorsFor as allowedFloorsIn, bomDefaultFloor, bomFloorsOffered, normaliseFloor, type FloorRule,
 } from "@/lib/floorChoices";
@@ -599,42 +601,34 @@ export function usePlanBuilder(opts: {
           is_removed: (l.is_removed as boolean | null) ?? false,
         }));
       const packSizeKg = (data.bom as { pack_size_kg?: number | null } | undefined)?.pack_size_kg ?? null;
-      setCardCfg((m) => {
-        const nm = new Map(m);
-        const prev = m.get(id) ?? {};
-        // A projection has no pcs of its own: default them from the BOM's pack size.
-        const projectionPcs = id < 0 && prev.qty_units == null
-          ? defaultPcs(prev.qty_kg ?? toNum(selectedRowsCacheRef.current.get(id)?.pending_qty_kg), packSizeKg)
-          : null;
-        nm.set(id, {
-          ...prev,
-          ...(projectionPcs != null && projectionPcs > 0 ? { qty_units: projectionPcs } : {}),
-          steps: prev.factory
-            ? seedStepFloors(steps, bomFloors, allowedFloorsFor(scope, prev.factory, { anyFloorInFactory }))
-            : steps,
-          stepsLoaded: true,
-          stepsLoading: false,
-          bomNote: data.bom?.bom_note ?? null,
-          bomId: data.bom?.bom_id ?? null,
-          bomLines,
-          bomFloors,
-        });
-        return nm;
-      });
+      // A projection has no pcs of its own: its card's pcs are its kg ÷ this
+      // pack size (planBuilderLines.defaultCardPcs). Kept on the row, not as
+      // typed pcs, so a Reset or a new kg works them out again.
+      if (id < 0) {
+        setSelectedRowsCache((m) => updateIfPresent(m, id, (row) => ({ ...row, pack_size_kg: packSizeKg })));
+      }
+      // A card unticked (or reset) while its BOM loaded stays as it is now.
+      setCardCfg((m) => updateIfPresent(m, id, (prev) => ({
+        ...prev,
+        steps: prev.factory
+          ? seedStepFloors(steps, bomFloors, allowedFloorsFor(scope, prev.factory, { anyFloorInFactory }))
+          : steps,
+        stepsLoaded: true,
+        stepsLoading: false,
+        bomNote: data.bom?.bom_note ?? null,
+        bomId: data.bom?.bom_id ?? null,
+        bomLines,
+        bomFloors,
+      })));
     } catch (e) {
-      setCardCfg((m) => {
-        const nm = new Map(m);
-        const prev = m.get(id) ?? {};
-        nm.set(id, {
-          ...prev,
-          steps: [],
-          stepsLoaded: true,
-          stepsLoading: false,
-          bomNote: `Failed to load BOM: ${friendlyApiError(e)}`,
-          bomLines: [],
-        });
-        return nm;
-      });
+      setCardCfg((m) => updateIfPresent(m, id, (prev) => ({
+        ...prev,
+        steps: [],
+        stepsLoaded: true,
+        stepsLoading: false,
+        bomNote: `Failed to load BOM: ${friendlyApiError(e)}`,
+        bomLines: [],
+      })));
     }
   }, [scope, anyFloorInFactory]);
 
@@ -754,6 +748,13 @@ export function usePlanBuilder(opts: {
       );
       return false;
     }
+    // A projection card's pcs come from its BOM's pack size: until that has
+    // loaded (or if the load failed) its order would go with pcs = kg.
+    const pcsWaiting = pcsNotReady(selectedRows, (id) => cardCfgRef.current.get(id)?.qty_units);
+    if (pcsWaiting.length) {
+      onToast(pcsNotReadyMessage(pcsWaiting));
+      return false;
+    }
 
     setCreatingPlan(true);
     try {
@@ -773,9 +774,7 @@ export function usePlanBuilder(opts: {
       const buildLine = (r: FulfillmentRow) => {
         const cfg = cardCfgRef.current.get(r.fulfillment_id) ?? {};
         const defaultKg = toNum(r.pending_qty_kg);
-        const defaultUnits = toNum(r.pending_qty_units);
         const qtyKg = cfg.qty_kg != null && cfg.qty_kg > 0 ? cfg.qty_kg : defaultKg;
-        const qtyUnitsRaw = cfg.qty_units != null && cfg.qty_units > 0 ? cfg.qty_units : defaultUnits;
         const deadline = cfg.deadline_date && cfg.deadline_date !== ""
           ? cfg.deadline_date
           : (r.delivery_deadline ? String(r.delivery_deadline).slice(0, 10) : null);
@@ -800,9 +799,10 @@ export function usePlanBuilder(opts: {
           customer_name: r.customer_name ?? null,
           planned_qty_kg: qtyKg,
           // planned_qty_units is NOT NULL CHECK (> 0) — always send a positive
-          // count; fall back to a kg-derived integer for by-weight SKUs. Do NOT
-          // send null/0 (create_plan would reject the whole plan).
-          planned_qty_units: qtyUnitsRaw > 0 ? Math.round(qtyUnitsRaw) : Math.max(1, Math.round(qtyKg)),
+          // count (linePcs: typed pcs, the card's default pcs, else a
+          // kg-derived integer for by-weight SKUs). Do NOT send null/0
+          // (create_plan would reject the whole plan).
+          planned_qty_units: linePcs(r, cfg.qty_units, qtyKg),
           // An SO card links its SO row; a projection card names its projection.
           ...lineLinks(r),
           deadline_date: deadline ?? undefined,
@@ -1055,7 +1055,8 @@ export function SelectedArticlesPanel({
               const open = openSos.has(g.key);
               const cfgs = g.rows.map((r) => cardCfg.get(r.fulfillment_id) ?? {});
               const totalKg = g.rows.reduce((s, r, i) => s + (cfgs[i].qty_kg ?? toNum(r.pending_qty_kg)), 0);
-              const totalUnits = g.rows.reduce((s, r, i) => s + (cfgs[i].qty_units ?? toNum(r.pending_qty_units)), 0);
+              const totalUnits = g.rows.reduce((s, r, i) => s + (cfgs[i].qty_units
+                ?? defaultCardPcs(r, cfgs[i].qty_kg ?? toNum(r.pending_qty_kg)) ?? 0), 0);
               const deadline = earliestDate(g.rows.map((r, i) =>
                 cfgs[i].deadline_date || (r.delivery_deadline ? String(r.delivery_deadline) : "")));
               const fac = factorySummary(cfgs.map((c) => c.factory));
@@ -1249,7 +1250,10 @@ function SelectedCard({
   showSteps?: boolean;
 }) {
   const defaultKg = toNum(row.pending_qty_kg);
+  // The pcs limit: an SO row's pending pcs (a projection has none).
   const defaultUnits = toNum(row.pending_qty_units);
+  // The pcs shown when none are typed (a projection's: kg ÷ pack size).
+  const fallbackUnits = defaultCardPcs(row, cfg.qty_kg ?? defaultKg);
   const defaultDeadline = row.delivery_deadline ? String(row.delivery_deadline).slice(0, 10) : "";
 
   const factory = cfg.factory;
@@ -1405,7 +1409,7 @@ function SelectedCard({
           <CellNumber
             label={`Pack count (pcs), ${sku}`}
             value={cfg.qty_units}
-            fallback={defaultUnits > 0 ? Math.round(defaultUnits) : null}
+            fallback={fallbackUnits != null && fallbackUnits > 0 ? Math.round(fallbackUnits) : null}
             max={defaultUnits > 0 ? defaultUnits : null}
             available={defaultUnits > 0 ? `Available: ${Math.round(defaultUnits)} pcs` : undefined}
             onFocus={() => setUomWanted(true)}

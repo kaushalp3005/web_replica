@@ -28,6 +28,9 @@ export function projectionHold(card: {
   return { stickers: true, packing: isPacking, projectionId: pid };
 }
 
-export function waitBannerText(projectionId: number): string {
-  return `Waiting for an SO — projection ${projectionId}. Stickers print after it is linked on SO Creation.`;
+/** packing: the Packing card, whose START, Open Batch and scan-in wait too. */
+export function waitBannerText(projectionId: number, packing = false): string {
+  return packing
+    ? `Waiting for an SO — projection ${projectionId}. Packing and stickers wait until it is linked on SO Creation.`
+    : `Waiting for an SO — projection ${projectionId}. Stickers print after it is linked on SO Creation.`;
 }

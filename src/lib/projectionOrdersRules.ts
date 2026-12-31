@@ -12,8 +12,9 @@ import type { FulfillmentRow } from "./fulfillment.ts";
 /** Below one 0.001 step, as the server's _STEP. */
 const STEP = 0.0005;
 
-/** A builder row made from a projection: fulfillment_id is -projection_id. */
-export type ProjectionRow = FulfillmentRow & { projection_id: number };
+/** A builder row made from a projection: fulfillment_id is -projection_id.
+ *  pack_size_kg is set when its BOM loads (null = the BOM has none). */
+export type ProjectionRow = FulfillmentRow & { projection_id: number; pack_size_kg?: number | null };
 
 /** What toProjectionRow reads of a listed projection. */
 export interface ProjectionSource {
@@ -78,8 +79,8 @@ export function toProjectionRow(p: ProjectionSource, entity: string): Projection
 
 /** Ticking (or unticking) a projection on SO Creation. A ticked projection's
  *  BOM is loaded straight away, not only when its card is expanded: the BOM's
- *  pack size gives the card its default pcs (kg ÷ pack size), and an order made
- *  from a card nobody opened would otherwise go with pcs = kg. */
+ *  pack size gives the card its pcs (kg ÷ pack size), and Create refuses a
+ *  projection card whose BOM hasn't loaded (planBuilderLines.pcsNotReady). */
 export function toggleProjection(
   pb: {
     selectRow: (row: ProjectionRow) => void;
