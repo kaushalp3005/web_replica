@@ -34,6 +34,7 @@ import { usePlanBuilder, SelectedArticlesPanel } from "@/lib/planBuilder";
 import { CreatedPlansPanel } from "@/lib/createdPlansPanel";
 import { toggleProjection } from "@/lib/projectionOrdersRules";
 import { ProjectionsSection } from "./_ProjectionsSection";
+import { ProjectionEntityDialog } from "./_ProjectionEntityDialog";
 import {
   loadSoListCache,
   saveSoListCache,
@@ -1131,6 +1132,7 @@ export default function SoCreationPage() {
         scope={scope}
         anyFloorInFactory={anyFloorInFactory}
         factoryOpts={pb.factoryOpts}
+        filterEntity={company}
         onToggleExpand={(id) => {
           pb.setExpandedCardId((c) => (c === id ? null : id));
           // Fire-and-forget; early-returns if the BOM is already loaded or in
@@ -1229,17 +1231,20 @@ export default function SoCreationPage() {
           that order to the SOs. Reloads after a process order is created. */}
       {canCreatePlan ? (
         <ProjectionsSection
-          entity={company}
           selectedIds={pb.selectedIds}
-          // Ticking loads the card's BOM at once, so its default pcs (kg ÷ pack
-          // size) are set even if the card is never expanded.
-          onToggle={(p, checked) => toggleProjection(pb, p, company.toLowerCase(), checked)}
+          // Ticking loads the card's BOM at once (steps, and the pack size its
+          // pcs fall back to when the article master has no uom). No entity:
+          // Create asks CFPL or CDPL for each projection card.
+          onToggle={(p, checked) => toggleProjection(pb, p, checked)}
           reloadKey={syncVersion}
           seesCost={seesCost}
           // A link moves kg onto SOs: their pending kg drops, refetch it.
           onLinked={() => setSyncVersion((v) => v + 1)}
         />
       ) : null}
+
+      {/* Create Process Order with projection cards: CFPL or CDPL for each. */}
+      {pb.entityAsk ? <ProjectionEntityDialog rows={pb.entityAsk} onDone={pb.answerEntityAsk} /> : null}
     </SoChrome>
   );
 }

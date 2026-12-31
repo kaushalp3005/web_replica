@@ -70,14 +70,16 @@ export function isProjectionRow(row: FulfillmentRow | null | undefined): row is 
   return !!row && typeof row.projection_id === "number" && row.fulfillment_id < 0;
 }
 
-/** The builder row for a projection; the order is made in `entity`. */
-export function toProjectionRow(p: ProjectionSource, entity: string): ProjectionRow {
+/** The builder row for a projection. It has no entity: a projection has
+ *  none, so it can be ticked whatever the page's filter says, and Create asks
+ *  CFPL or CDPL for its process order (resolvePlanEntities). */
+export function toProjectionRow(p: ProjectionSource): ProjectionRow {
   return {
     fulfillment_id: projectionRowId(p.projection_id),
     so_number: `Projection ${p.projection_id}`,
     fg_sku_name: p.article_name,
     customer_name: p.customer_name,
-    entity,
+    entity: "",
     pending_qty_kg: p.remaining_kg,
     pending_qty_units: null,
     delivery_deadline: null,
@@ -98,13 +100,56 @@ export function toggleProjection(
     deselect: (id: number) => void;
   },
   p: ProjectionSource,
-  entity: string,
   checked: boolean,
 ): void {
   const id = projectionRowId(p.projection_id);
   if (!checked) { pb.deselect(id); return; }
-  pb.selectRow(toProjectionRow(p, entity));
+  pb.selectRow(toProjectionRow(p));
   void pb.ensureStepsLoaded(id);
+}
+
+export type Entity = "cfpl" | "cdpl";
+
+function asEntity(v: unknown): Entity | null {
+  const e = typeof v === "string" ? v.trim().toLowerCase() : "";
+  return e === "cfpl" || e === "cdpl" ? e : null;
+}
+
+/** Which company the process orders of a Create go in. SO cards: their rows'
+ *  entity, all one (else refused), or the page's filter when the rows carry
+ *  none (else refused, as before). Projection cards: the company picked for
+ *  each at Create (`picks`, keyed by card id); `ask` lists the projection
+ *  cards with no valid pick yet, so the page asks. A process order must be
+ *  in CFPL or CDPL from the start: its job cards, WIP and stock are booked
+ *  under it, and Link SO then offers that company's SOs. */
+export function resolvePlanEntities(
+  rows: FulfillmentRow[],
+  filterEntity: string,
+  picks: ReadonlyMap<number, string> | undefined,
+): { error: string } | { soEntity: string; ask: ProjectionRow[] } {
+  const soRows = rows.filter((r) => !isProjectionRow(r));
+  const soEntities = new Set(soRows.map((r) => (r.entity || "").toLowerCase()).filter(Boolean));
+  if (soEntities.size > 1) {
+    return { error: "Selected articles span CFPL and CDPL — create a separate process order per entity." };
+  }
+  const soEntity = soEntities.size === 1 ? [...soEntities][0] : (filterEntity || "").toLowerCase();
+  if (soRows.length > 0 && !soEntity) {
+    return { error: "Pick an entity (CFPL or CDPL) before creating a process order." };
+  }
+  const ask = rows.filter((r): r is ProjectionRow =>
+    isProjectionRow(r) && asEntity(picks?.get(r.fulfillment_id)) === null);
+  return { soEntity, ask };
+}
+
+/** The entity one process order goes in: a projection card's pick, else the
+ *  SO cards' entity (resolvePlanEntities' soEntity). */
+export function groupEntity(
+  first: FulfillmentRow,
+  soEntity: string,
+  picks: ReadonlyMap<number, string> | undefined,
+): string {
+  if (isProjectionRow(first)) return asEntity(picks?.get(first.fulfillment_id)) ?? "";
+  return soEntity;
 }
 
 /** Pcs for `kg` at `packSizeKg` kg in one pc (the article master's uom or the

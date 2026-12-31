@@ -3,8 +3,10 @@
 // SO Creation › Projections: what customers are expected to buy, beside the SOs.
 // Ticking a projection puts it in "Selected for process order" as a card of its
 // own (projectionOrdersRules.toProjectionRow), so production can start before
-// the SO arrives. Each projection opens to the process orders made against it;
-// Link SO hands an order's kg to real SOs when they come in.
+// the SO arrives. A projection has no entity, so it can be ticked whatever the
+// page's filter says; Create Process Order asks CFPL or CDPL for it. Each
+// projection opens to the process orders made against it; Link SO hands an
+// order's kg to real SOs when they come in.
 
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { friendlyApiError } from "@/lib/apiErrors";
@@ -21,10 +23,8 @@ import { LinkSoDialog } from "./_LinkSoDialog";
 const STEP = 0.0005;
 
 export function ProjectionsSection({
-  entity, selectedIds, onToggle, reloadKey, seesCost, onLinked,
+  selectedIds, onToggle, reloadKey, seesCost, onLinked,
 }: {
-  /** The page's entity filter: "" (All), "CFPL" or "CDPL". */
-  entity: string;
   /** The plan builder's selected card ids (a projection's is -projection_id). */
   selectedIds: Set<number>;
   onToggle: (p: ProjectionWithOrders, checked: boolean) => void;
@@ -60,7 +60,6 @@ export function ProjectionsSection({
     });
   }, []);
 
-  const noEntity = !entity;
   const count = list?.length ?? 0;
   const cols = seesCost ? 9 : 8;
 
@@ -115,9 +114,9 @@ export function ProjectionsSection({
                         <input
                           type="checkbox"
                           checked={checked}
-                          disabled={!checked && (noEntity || nothingLeft)}
-                          title={noEntity ? "Pick CFPL or CDPL first"
-                            : nothingLeft ? "Nothing left to order on this projection" : "Make a process order against it"}
+                          disabled={!checked && nothingLeft}
+                          title={nothingLeft ? "Nothing left to order on this projection"
+                            : "Make a process order against it (Create asks CFPL or CDPL)"}
                           onChange={(e) => onToggle(p, e.target.checked)}
                           aria-label={`Select projection ${p.projection_id}`}
                         />

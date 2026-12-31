@@ -15,8 +15,7 @@ function check(name: string, got: unknown, want: unknown) {
 }
 
 const proj = (pid: number) => toProjectionRow(
-  { projection_id: pid, customer_name: "HW Wellness", article_name: "Almond Classic 500g", remaining_kg: 300 },
-  "cfpl");
+  { projection_id: pid, customer_name: "HW Wellness", article_name: "Almond Classic 500g", remaining_kg: 300 });
 const soRow = (fid: number, sku = "Almond Classic 500g") =>
   ({ fulfillment_id: fid, so_number: "SO-1", fg_sku_name: sku, entity: "cfpl" });
 
@@ -51,7 +50,7 @@ check("a projection whose BOM hasn't loaded has no pcs yet", defaultCardPcs(proj
 // size is used only when the master has no uom for the article.
 const withUom = (pid: number, uom: number | null) => toProjectionRow(
   { projection_id: pid, customer_name: "HW Wellness", article_name: "Almond Classic 500g", remaining_kg: 300,
-    sku_uom_kg: uom }, "cfpl");
+    sku_uom_kg: uom });
 check("a projection's pcs are kg ÷ its all_sku uom", defaultCardPcs(withUom(41000001, 0.5), 300), 600);
 check("the uom wins over the BOM's pack size",
       defaultCardPcs({ ...withUom(41000001, 0.5), pack_size_kg: 0.25 }, 300), 600);

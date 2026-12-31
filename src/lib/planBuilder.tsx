@@ -47,7 +47,9 @@ import {
   defaultCardPcs, lineLinks, linePcs, pcsNotReady, pcsNotReadyMessage, planGroupKey, updateIfPresent,
 } from "@/lib/planBuilderLines";
 import { fetchProjectionBom } from "@/lib/projectionOrders";
-import { isProjectionRow } from "@/lib/projectionOrdersRules";
+import {
+  groupEntity, isProjectionRow, resolvePlanEntities, type Entity, type ProjectionRow,
+} from "@/lib/projectionOrdersRules";
 import {
   PRODUCTION_FLOORS, allowedFloorsFor as allowedFloorsIn, bomDefaultFloor, bomFloorsOffered, normaliseFloor, type FloorRule,
 } from "@/lib/floorChoices";
@@ -205,6 +207,11 @@ export interface UsePlanBuilder {
   /** Resolves to true when a plan was created (selection cleared), false on a
    *  validation early-return or API failure — lets callers mirror the clear. */
   onCreatePlan: () => Promise<boolean>;
+  /** Projection cards Create is waiting on a CFPL / CDPL pick for (the page
+   *  shows the prompt), else null. */
+  entityAsk: ProjectionRow[] | null;
+  /** The prompt's answer: a company per projection card id, or null = cancel. */
+  answerEntityAsk: (picks: Map<number, Entity> | null) => void;
   /** The plans the last Create Plan made, newest set only — the page shows them
    *  where the selection was. Empty until a plan is created or after dismissing. */
   createdPlanIds: number[];
@@ -233,6 +240,16 @@ export function usePlanBuilder(opts: {
   const [selectedRowsCache, setSelectedRowsCache] = useState<Map<number, FulfillmentRow>>(new Map());
   const [expandedCardId, setExpandedCardId] = useState<number | null>(null);
   const [creatingPlan, setCreatingPlan] = useState(false);
+  // Create asks CFPL or CDPL for each projection card (a projection has no
+  // entity): the cards asked about, and the waiting Create's resolver.
+  const [entityAsk, setEntityAsk] = useState<ProjectionRow[] | null>(null);
+  const entityAskResolve = useRef<((picks: Map<number, Entity> | null) => void) | null>(null);
+  const answerEntityAsk = useCallback((picks: Map<number, Entity> | null) => {
+    const resolve = entityAskResolve.current;
+    entityAskResolve.current = null;
+    setEntityAsk(null);
+    resolve?.(picks);
+  }, []);
   const [createdPlanIds, setCreatedPlanIds] = useState<number[]>([]);
   const dismissCreatedPlans = useCallback(() => setCreatedPlanIds([]), []);
 
@@ -693,23 +710,15 @@ export function usePlanBuilder(opts: {
     const selectedRows = Array.from(selectedRowsCacheRef.current.values());
     // Plan entity comes from the SELECTED ROWS, not the entity selector — the
     // selector is just a listing filter, so selection survives an entity switch.
-    // A plan is scoped to ONE entity (CFPL/CDPL); a mixed selection is rejected
+    // A plan is scoped to ONE entity (CFPL/CDPL); SO cards of both are rejected
     // rather than silently POSTing one entity linked to the other entity's
-    // fulfillment rows (the cross-entity corruption SO-1 guarded against). Falls
-    // back to the selector only if the rows carry no entity of their own.
-    const rowEntities = new Set(
-      selectedRows.map((r) => (r.entity || "").toLowerCase()).filter(Boolean),
-    );
-    if (rowEntities.size > 1) {
-      onToast("Selected articles span CFPL and CDPL — create a separate process order per entity.");
-      return false;
-    }
-    const planEntity = rowEntities.size === 1 ? [...rowEntities][0] : entity;
-    // Server's PlanV2Create requires `entity` as a non-null scalar (a plan is
-    // scoped to one entity). With "All" selected AND rows without an entity,
-    // there's nothing to scope to — tell the operator.
-    if (!planEntity) {
-      onToast("Pick an entity (CFPL or CDPL) before creating a process order.");
+    // fulfillment rows (the cross-entity corruption SO-1 guarded against), and
+    // fall back to the selector only if they carry no entity of their own.
+    // Projection cards have no entity: the operator picks one for each below,
+    // after the other checks (resolvePlanEntities / groupEntity).
+    const planned = resolvePlanEntities(selectedRows, entity, undefined);
+    if ("error" in planned) {
+      onToast(planned.error);
       return false;
     }
     // Every selected card must have a factory (it drives the card's warehouse).
@@ -755,6 +764,22 @@ export function usePlanBuilder(opts: {
     if (pcsWaiting.length) {
       onToast(pcsNotReadyMessage(pcsWaiting));
       return false;
+    }
+
+    // Ask CFPL or CDPL for each projection card; Cancel creates nothing.
+    let picks = new Map<number, Entity>();
+    if (planned.ask.length) {
+      const answer = await new Promise<Map<number, Entity> | null>((resolve) => {
+        entityAskResolve.current = resolve;
+        setEntityAsk(planned.ask);
+      });
+      if (!answer) return false;
+      const again = resolvePlanEntities(selectedRows, entity, answer);
+      if ("error" in again || again.ask.length) {
+        onToast("Pick CFPL or CDPL for every projection before creating the process order.");
+        return false;
+      }
+      picks = answer;
     }
 
     setCreatingPlan(true);
@@ -843,7 +868,7 @@ export function usePlanBuilder(opts: {
         const dateTo = latest >= today ? latest : today;
         try {
           const resp = await createPlan({
-            entity: planEntity,
+            entity: groupEntity(rows[0], planned.soEntity, picks),
             warehouse,
             plan_type: "daily",
             plan_date: today,
@@ -912,6 +937,8 @@ export function usePlanBuilder(opts: {
     refreshSelectedBoms,
     createCardBom,
     onCreatePlan,
+    entityAsk,
+    answerEntityAsk,
     createdPlanIds,
     dismissCreatedPlans,
   };
@@ -940,7 +967,7 @@ export function SelectedArticlesPanel({
   onSetFactory, onSetStepFloor, onSetStepProcess, onMoveStep, onMergeSteps,
   onAddStep,
   onRemoveStep, onRefreshSteps, onCreateBom, onUpdateBom,
-  showSteps = true,
+  showSteps = true, filterEntity = "",
 }: {
   selectedIds: Set<number>;
   rowsCache: Map<number, FulfillmentRow>;
@@ -974,6 +1001,8 @@ export function SelectedArticlesPanel({
   // stage, not a hand-edited route. Defaults true so planning-style callers
   // keep the full editor.
   showSteps?: boolean;
+  /** The page's entity filter: Add BOM on a projection card (no entity) uses it. */
+  filterEntity?: string;
 }) {
   // Cards rendered in selection order via the snapshot cache so a filter
   // change that removes an article from the LIST below doesn't strip the
@@ -1160,6 +1189,7 @@ export function SelectedArticlesPanel({
                       scope={scope}
                       anyFloorInFactory={anyFloorInFactory}
                       factoryOpts={factoryOpts}
+                      filterEntity={filterEntity}
                       onToggleExpand={() => onToggleExpand(r.fulfillment_id)}
                       onPatch={(patch) => onPatch(r.fulfillment_id, patch)}
                       onReset={() => onReset(r.fulfillment_id)}
@@ -1227,6 +1257,7 @@ function SelectedCard({
   onToggleExpand, onPatch, onReset, onRemove,
   onSetFactory, onSetStepFloor, onSetStepProcess, onMoveStep, onMergeSteps,
   onAddStep, onRemoveStep, onRefreshSteps, onCreateBom, onUpdateBom, showSteps = true,
+  filterEntity = "",
 }: {
   row: FulfillmentRow;
   cfg: CardOverride;
@@ -1249,6 +1280,7 @@ function SelectedCard({
   onCreateBom: (lines: CreateBomLineInput[]) => Promise<boolean>;
   onUpdateBom?: (bomId: number, lines: BomEditLineInput[]) => Promise<boolean>;
   showSteps?: boolean;
+  filterEntity?: string;
 }) {
   const defaultKg = toNum(row.pending_qty_kg);
   // The pcs limit: an SO row's pending pcs (a projection has none).
@@ -1535,7 +1567,7 @@ function SelectedCard({
             bomId={cfg.bomId ?? null}
             bomNote={cfg.bomNote}
             fgSkuName={row.fg_sku_name ?? null}
-            entity={(row.entity ?? null) as string | null}
+            entity={(row.entity || filterEntity.toLowerCase() || null) as string | null}
             onCreateBom={onCreateBom}
             onUpdateBom={onUpdateBom}
           />
