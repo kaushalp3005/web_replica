@@ -8,7 +8,7 @@
 // preview and what Link SO saves agree.
 
 import {
-  defaultPcs, isProjectionRow, previewLink, projectionRowId, toProjectionRow,
+  defaultPcs, isProjectionRow, previewLink, projectionRowId, toggleProjection, toProjectionRow,
 } from "./projectionOrdersRules.ts";
 
 let failures = 0;
@@ -41,6 +41,23 @@ check("toProjectionRow fields", {
 check("a projection row is one", isProjectionRow(row), true);
 check("an SO row is not", isProjectionRow({ fulfillment_id: 77, so_number: "SO-1" }), false);
 check("nothing is not", isProjectionRow(null), false);
+
+// ── Ticking a projection on SO Creation ─────────────────────────────────────
+// Its BOM loads at once: the BOM's pack size gives the card's default pcs, and a
+// card that is never expanded would otherwise be sent with pcs = kg.
+{
+  const calls: unknown[] = [];
+  const pb = {
+    selectRow: (r: { fulfillment_id: number }) => { calls.push(["select", r.fulfillment_id]); },
+    ensureStepsLoaded: (id: number) => { calls.push(["bom", id]); return Promise.resolve(); },
+    deselect: (id: number) => { calls.push(["deselect", id]); },
+  };
+  toggleProjection(pb, P, "cfpl", true);
+  check("ticking selects the card, then loads its BOM", calls, [["select", -41000001], ["bom", -41000001]]);
+  calls.length = 0;
+  toggleProjection(pb, P, "cfpl", false);
+  check("unticking drops the card only", calls, [["deselect", -41000001]]);
+}
 
 // ── Default pcs ──────────────────────────────────────────────────────────────
 

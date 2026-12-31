@@ -32,7 +32,7 @@ import { SalesInvoiceResult } from "@/lib/salesInvoiceResult";
 import { fetchFulfillmentsBySoLines, fmtKg, fmtUnits, syncFulfillmentNow, type FulfillmentRow } from "@/lib/fulfillment";
 import { usePlanBuilder, SelectedArticlesPanel } from "@/lib/planBuilder";
 import { CreatedPlansPanel } from "@/lib/createdPlansPanel";
-import { toProjectionRow } from "@/lib/projectionOrdersRules";
+import { toggleProjection } from "@/lib/projectionOrdersRules";
 import { ProjectionsSection } from "./_ProjectionsSection";
 import {
   loadSoListCache,
@@ -1231,10 +1231,9 @@ export default function SoCreationPage() {
         <ProjectionsSection
           entity={company}
           selectedIds={pb.selectedIds}
-          onToggle={(p, checked) => {
-            if (checked) pb.selectRow(toProjectionRow(p, company.toLowerCase()));
-            else pb.deselect(-p.projection_id);
-          }}
+          // Ticking loads the card's BOM at once, so its default pcs (kg ÷ pack
+          // size) are set even if the card is never expanded.
+          onToggle={(p, checked) => toggleProjection(pb, p, company.toLowerCase(), checked)}
           reloadKey={syncVersion}
           seesCost={seesCost}
           // A link moves kg onto SOs: their pending kg drops, refetch it.

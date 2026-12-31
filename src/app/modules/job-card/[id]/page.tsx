@@ -1460,7 +1460,10 @@ function ActionBar({ detail, onReload, reloading = false, onOpenTab }: {
   }
 
   // Decide which buttons to show; each carries the permission it needs.
-  const actions: { label: string; onClick: () => void; allowed: boolean; primary: boolean }[] = [];
+  // `held`: shown but disabled, with this reason (a Packing card whose order
+  // waits for an SO can't START — START opens its first batch).
+  const actions: { label: string; onClick: () => void; allowed: boolean; primary: boolean; held?: string }[] = [];
+  const packingHold = projectionHold(detail);
 
   if ((status === "unlocked" || status === "assigned") && !isLocked) {
     // START waits for the material (2026-12-17). Scanning a box onto the
@@ -1484,6 +1487,9 @@ function ActionBar({ detail, onReload, reloading = false, onOpenTab }: {
       label: "START",
       allowed: canStart,
       primary: true,
+      held: packingHold.packing && packingHold.projectionId != null
+        ? waitBannerText(packingHold.projectionId)
+        : undefined,
       onClick: () => callAction({
         confirmTitle: "Start Production",
         confirmMessage: "Start production for this job card? The timer will begin recording.",
@@ -1565,9 +1571,14 @@ function ActionBar({ detail, onReload, reloading = false, onOpenTab }: {
   // when status doesn't permit it via the early return above; here we just
   // honour the lock + busy gating.
   const lockState = { isLocked, lockedReason: detail.locked_reason ?? null };
+  // Said in words beside the button too: a tooltip never shows on a phone.
+  const heldNote = shown.find((a) => a.held)?.held ?? null;
   return (
     // Stacked below md so each full-width button keeps its own row.
     <div className="bg-white border border-[var(--aws-border)] rounded-md shadow-[0_1px_1px_rgba(0,28,36,0.18)] px-4 py-2 mb-4 flex justify-end gap-2 max-md:flex-col">
+      {heldNote ? (
+        <span role="status" className="flex-1 self-center text-[12px] text-[#664d03]">{heldNote}</span>
+      ) : null}
       {shown.map((a) => (
         <LockableButton
           key={a.label}
@@ -1578,7 +1589,8 @@ function ActionBar({ detail, onReload, reloading = false, onOpenTab }: {
           // so without this the just-clicked CTA would stay live against an
           // about-to-change status — the classic double-submit "currently
           // 'completed'" rejection. Re-enables once fresh detail lands.
-          disabled={reloading}
+          disabled={reloading || !!a.held}
+          title={a.held}
           onClick={a.onClick}
           variant={a.primary || shown.length === 1 ? "primary" : "secondary"}
           // Full width below md: this is the lifecycle CTA the floor presses

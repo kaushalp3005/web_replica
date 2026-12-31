@@ -76,6 +76,26 @@ export function toProjectionRow(p: ProjectionSource, entity: string): Projection
   };
 }
 
+/** Ticking (or unticking) a projection on SO Creation. A ticked projection's
+ *  BOM is loaded straight away, not only when its card is expanded: the BOM's
+ *  pack size gives the card its default pcs (kg ÷ pack size), and an order made
+ *  from a card nobody opened would otherwise go with pcs = kg. */
+export function toggleProjection(
+  pb: {
+    selectRow: (row: ProjectionRow) => void;
+    ensureStepsLoaded: (id: number) => unknown;
+    deselect: (id: number) => void;
+  },
+  p: ProjectionSource,
+  entity: string,
+  checked: boolean,
+): void {
+  const id = projectionRowId(p.projection_id);
+  if (!checked) { pb.deselect(id); return; }
+  pb.selectRow(toProjectionRow(p, entity));
+  void pb.ensureStepsLoaded(id);
+}
+
 /** Pcs for `kg` at the BOM's pack size, or null when it has none. */
 export function defaultPcs(kg: number, packSizeKg: number | null | undefined): number | null {
   const pack = num(packSizeKg);
