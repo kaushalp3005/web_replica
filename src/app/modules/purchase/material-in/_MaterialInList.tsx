@@ -19,6 +19,8 @@ import {
   getPoLines,
   getReceiptSummary,
   fetchAllPosForExport,
+  fetchPoArticleTotals,
+  type PoArticleTotalsResponse,
   buildPoXlsx,
   downloadBlob,
   fmtNum,
@@ -945,17 +947,35 @@ function ExportMenu({ query, onClose }: { query: PoListQuery; onClose: () => voi
     return () => document.removeEventListener("mousedown", onDoc);
   }, [onClose]);
 
-  async function doExport(cols: typeof PO_EXPORT_COLUMNS) {
+  // withArticles (Direct): a second sheet, "Article Totals", over the same POs.
+  // If only that part fails, the POs still download and the message says why.
+  async function doExport(cols: typeof PO_EXPORT_COLUMNS, withArticles = false) {
     setExportState({ kind: "loading", text: "Exporting…" });
     try {
-      const items = await fetchAllPosForExport(query);
+      const [items, totals] = await Promise.all([
+        fetchAllPosForExport(query),
+        withArticles
+          ? fetchPoArticleTotals(query).then(
+            (ok: PoArticleTotalsResponse) => ({ ok }),
+            (e: unknown) => ({ error: e instanceof Error ? e.message : "Could not load the article totals" }))
+          : Promise.resolve(null),
+      ]);
       if (items.length === 0) {
         setExportState({ kind: "err", text: "No data to export." });
         return;
       }
-      const blob = buildPoXlsx(items, cols);
+      const articles = totals && "ok" in totals ? totals.ok : undefined;
+      const blob = buildPoXlsx(items, cols, articles);
       downloadBlob(blob, `material-in-export-${new Date().toISOString().slice(0, 10)}.xlsx`);
-      setExportState({ kind: "ok", text: `Exported ${items.length} PO${items.length === 1 ? "" : "s"}.` });
+      const pos = `Exported ${items.length} PO${items.length === 1 ? "" : "s"}`;
+      if (totals && "error" in totals) {
+        setExportState({ kind: "err", text: `${pos}, without the Article Totals sheet: ${totals.error}` });
+      } else if (articles) {
+        const n = articles.articles.length;
+        setExportState({ kind: "ok", text: `${pos} and ${n} article total${n === 1 ? "" : "s"}.` });
+      } else {
+        setExportState({ kind: "ok", text: `${pos}.` });
+      }
     } catch (e) {
       setExportState({ kind: "err", text: e instanceof Error ? e.message : "Export failed" });
     }
@@ -1048,10 +1068,11 @@ function ExportMenu({ query, onClose }: { query: PoListQuery; onClose: () => voi
       <button
         type="button"
         disabled={exportState?.kind === "loading"}
-        onClick={() => void doExport(PO_EXPORT_COLUMNS)}
+        onClick={() => void doExport(PO_EXPORT_COLUMNS, true)}
         className="w-full text-left px-2 py-1.5 text-[13px] hover:bg-[var(--surface-disabled)] rounded-sm disabled:opacity-50"
       >
         Direct — all columns
+        <span className="block text-[11px] text-[var(--text-muted)]">+ Article Totals sheet</span>
       </button>
       <button
         type="button"

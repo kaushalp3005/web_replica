@@ -4,6 +4,9 @@
 
 import { apiFetch } from "./auth";
 import * as XLSX from "xlsx-js-style";
+import { PO_XLSX_STYLES, appendArticleTotalsSheet, type PoArticleTotalsResponse } from "./po-article-sheet";
+
+export type { PoArticleTotal, PoArticleTotalsResponse } from "./po-article-sheet";
 
 // ── Listing / detail types (schemas/po_api.py: PoListItem, PoLineOut) ──
 export interface PoListItem {
@@ -495,15 +498,12 @@ interface StyledCell {
   s: XlsxStyle;
 }
 
-export function buildPoXlsx(items: PoListItem[], cols: { key: keyof PoListItem; label: string }[]): Blob {
-  const headerStyle: XlsxStyle = {
-    fill: { fgColor: { rgb: "1A1A25" } },
-    font: { bold: true, color: { rgb: "C8AA6E" }, sz: 11 },
-    alignment: { horizontal: "center", vertical: "center" },
-    border: { bottom: { style: "thin", color: { rgb: "3A3A4A" } } },
-  };
-  const cellStyle: XlsxStyle = { alignment: { horizontal: "center", vertical: "center" }, font: { sz: 10 } };
-  const altRowStyle: XlsxStyle = { ...cellStyle, fill: { fgColor: { rgb: "F2F2F2" } } };
+/** `articles`: Material In's Direct export adds the "Article Totals" sheet
+ *  (GET /api/v1/po/article-totals, lib/po-article-sheet.ts) after the POs. */
+export function buildPoXlsx(
+  items: PoListItem[], cols: { key: keyof PoListItem; label: string }[], articles?: PoArticleTotalsResponse,
+): Blob {
+  const { header: headerStyle, cell: cellStyle, altRow: altRowStyle } = PO_XLSX_STYLES;
 
   const data: StyledCell[][] = [];
   data.push(cols.map((c) => ({ v: c.label, s: headerStyle })));
@@ -533,6 +533,7 @@ export function buildPoXlsx(items: PoListItem[], cols: { key: keyof PoListItem; 
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Purchase Orders");
+  if (articles) appendArticleTotalsSheet(wb, articles.articles, articles.total_pos);
   const out = XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
   return new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
@@ -541,6 +542,18 @@ export function downloadBlob(blob: Blob, filename: string): void {
   const a = document.createElement("a");
   a.href = url; a.download = filename; a.click();
   URL.revokeObjectURL(url);
+}
+
+/** Article-wise totals over every PO the list's filters select (not one page):
+ *  the Direct export's "Article Totals" sheet. */
+export async function fetchPoArticleTotals(q: PoListQuery): Promise<PoArticleTotalsResponse> {
+  const { page: _page, page_size: _size, sort: _sort, ...filters } = q;
+  void _page; void _size; void _sort;
+  const res = await apiFetch(`/api/v1/po/article-totals?${toQuery(filters)}`);
+  // An older backend answers this path as the PO "article-totals": not found.
+  if (res.status === 404) throw new Error("The article totals sheet needs the backend update.");
+  if (!res.ok) throw new Error(await readError(res, "Could not load the article totals"));
+  return res.json();
 }
 
 // Page through /api/v1/po collecting all matching items for export (cap 5000).
