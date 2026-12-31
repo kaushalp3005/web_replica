@@ -129,9 +129,12 @@ type BoxEdit = { gross: string; net: string; batchId: string; count: string };
 type AddRow = { box_number: number; gross: string; net: string; count: string };
 
 export function SfgProducedBoxes({
-  jcId, boxes, batches, labelContext, changedKeys, onReload, focusBatchId, onFocusConsumed, outputs = [],
+  jcId, boxes, batches, labelContext, changedKeys, onReload, focusBatchId, onFocusConsumed, outputs = [], held = false,
 }: {
   jcId: number;
+  /** The order was made against a projection and has no SO yet: box QR
+   *  labels wait for Link SO (the server 409s new boxes). */
+  held?: boolean;
   /** Non-empty on a merged card with a separate SFG per product: each new box
    *  must then say which product it is for. */
   outputs?: BoxOutput[];
@@ -188,6 +191,7 @@ export function SfgProducedBoxes({
           onReload={onReload}
           focused={focusBatchId != null && g.batchId === focusBatchId}
           onFocusConsumed={onFocusConsumed}
+          held={held}
         />
       ))}
     </div>
@@ -195,7 +199,7 @@ export function SfgProducedBoxes({
 }
 
 function BatchGroupCard({
-  jcId, group, batches, labelContext, changedKeys, onReload, focused, onFocusConsumed, outputs,
+  jcId, group, batches, labelContext, changedKeys, onReload, focused, onFocusConsumed, outputs, held,
 }: {
   jcId: number;
   outputs: BoxOutput[];
@@ -206,11 +210,13 @@ function BatchGroupCard({
   onReload: () => void;
   focused?: boolean;
   onFocusConsumed?: () => void;
+  held?: boolean;
 }) {
   // Fine-grained permission gate (UX only; server still enforces). Every
   // write here (add / update / print-which-marks-printed) persists box state,
-  // so all of it maps to box_printing/create.
-  const canManageBoxes = useHasPermission("production", "job_cards", "box_printing", "create");
+  // so all of it maps to box_printing/create. A held order (projection, no
+  // SO yet) makes and prints no boxes until Link SO, so it shuts the same gate.
+  const canManageBoxes = useHasPermission("production", "job_cards", "box_printing", "create") && !held;
   const [open, setOpen] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const [edits, setEdits] = useState<Record<string, BoxEdit>>({});

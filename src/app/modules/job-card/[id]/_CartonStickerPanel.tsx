@@ -40,8 +40,11 @@ const smallBtn =
   "hover:border-[var(--aws-navy)] disabled:opacity-50 disabled:cursor-not-allowed";
 const SHOWN = 20;
 
-export function CartonStickerPanel({ jobCardId, known = true }: {
+export function CartonStickerPanel({ jobCardId, known = true, held = false }: {
   jobCardId: number;
+  /** The order was made against a projection and has no SO yet: new
+   *  carton stickers wait for Link SO (the server 409s them). */
+  held?: boolean;
   /** The card's customer has a sticker format of its own. When false the panel
    *  shows only once the server has found an own-label row for the article. */
   known?: boolean;
@@ -259,8 +262,8 @@ export function CartonStickerPanel({ jobCardId, known = true }: {
           </dl>
 
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <button type="button" className={btn} disabled={printing || !canPrint} onClick={() => void print()}
-              title={canPrint ? undefined : "You need the Boxes printing create permission"}>
+            <button type="button" className={btn} disabled={printing || !canPrint || held} onClick={() => void print()}
+              title={held ? "Link this order to an SO on SO Creation first" : canPrint ? undefined : "You need the Boxes printing create permission"}>
               {printing ? "Preparing…" : "Print carton stickers"}
             </button>
             {packetsOk && label.packets_per_carton !== packetsN ? (

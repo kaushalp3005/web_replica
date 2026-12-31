@@ -43,6 +43,7 @@ import { tickedFrom, tickNote, type Tick } from "@/lib/job-card-wip-checklist";
 import { hasBomChanges, type BomChanges } from "@/lib/job-card-bom-rules";
 import { BackLink } from "@/components/BackLink";
 import { LockBanner, WaitingOnContext } from "../_LockBanner";
+import { projectionHold, waitBannerText, type ProjectionWait } from "@/lib/jobCardProjectionWait";
 import { isProductionHead, lockBannerId, useLockState } from "../_useLockState";
 import { cardActionRequestBody, cardMenuActions, meIsAdmin, roleCodes } from "../_amendmentRules";
 // C10 / C11 (Wave 4) — canonical role-gated action button + amendments tab.
@@ -220,6 +221,10 @@ type JobCardDetail = {
   process_group_id?: number | null;
   so_numbers?: string[] | null;
   primary_so_number?: string | null;
+  /** Set while the card's process order was made against a projection and
+   *  has no SO linked yet: stickers (and the Packing card's Open Batch and
+   *  SFG scan-in) wait — lib/jobCardProjectionWait. Absent on older servers. */
+  projection_wait?: ProjectionWait;
 
   section_1_product?: {
     so_numbers?: string[] | null;
@@ -2584,6 +2589,18 @@ function TabPanel({
   }
 }
 
+// Amber banner on the tabs whose buttons wait for Link SO (lib/jobCardProjectionWait).
+function ProjectionWaitBanner({ projectionId }: { projectionId: number }) {
+  return (
+    <div
+      role="status"
+      className="mb-3 px-3 py-2 rounded border text-[12px] bg-[#fff8e6] border-[#ffe69c] text-[#664d03]"
+    >
+      {waitBannerText(projectionId)}
+    </div>
+  );
+}
+
 // ── SFG Boxes tab (Slice 6) ───────────────────────────────────────────────
 // Producer stages (output_kind SFG/WIP) split their net SFG into weighed boxes
 // and print one QR label per box; consumer stages (input_kind SFG) scan those
@@ -2623,6 +2640,9 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
   const jcId = detail.job_card_id;
   const isProducer = ["SFG", "WIP"].includes((detail.output_kind ?? "").toUpperCase());
   const isConsumer = (detail.input_kind ?? "").toUpperCase() === "SFG";
+  // An order made against a projection with no SO yet: box and carton
+  // stickers wait, and so does the Packing card's SFG scan-in.
+  const hold = projectionHold(detail);
   // Fine-grained permission gate (UX only; server still enforces) for the
   // consumer scan-in flow.
   const canScan = useHasPermission("production", "job_cards", "material_scan", "scan");
@@ -2817,6 +2837,7 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
 
   return (
     <div className="space-y-4">
+      {hold.projectionId != null ? <ProjectionWaitBanner projectionId={hold.projectionId} /> : null}
       {/* Batch selector + LIVE accounting table, above the scanner. Batches come
           from GET …/batches (job_card_batch_v2 — the Accounting tab's batches);
           every kg column (input / output / loss / balance / is_balanced) is
@@ -2938,7 +2959,7 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
           for a customer that has a format. Producer cards box their SFG below
           instead, so the panel stays off them. */}
       {!isProducer ? (
-        <CartonStickerPanel jobCardId={jcId} known={!!cartonCustomerOf(detail.customer_name)} />
+        <CartonStickerPanel jobCardId={jcId} known={!!cartonCustomerOf(detail.customer_name)} held={hold.stickers} />
       ) : null}
 
       {/* Same box-scan feature as the Raw Material tab (store / list / ✕ delete /
@@ -3028,7 +3049,7 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
                   gap, and the banner above reads the batch rows as well as the
                   boxes, so reloading only the boxes would hide it until the
                   operator switched tabs and came back. */}
-              <SfgProducedBoxes jcId={jcId} outputs={boxOutputs} boxes={boxes} batches={batches} labelContext={labelContext} changedKeys={changedKeys} onReload={() => { void loadBoxes(); void loadBatches(); }} focusBatchId={focusBatchId} onFocusConsumed={onFocusConsumed} />
+              <SfgProducedBoxes jcId={jcId} outputs={boxOutputs} boxes={boxes} batches={batches} labelContext={labelContext} changedKeys={changedKeys} held={hold.stickers} onReload={() => { void loadBoxes(); void loadBatches(); }} focusBatchId={focusBatchId} onFocusConsumed={onFocusConsumed} />
             </>
           )}
         </Panel>
@@ -3049,7 +3070,8 @@ function SfgBoxesTab({ detail, onReload, focusBatchId, onFocusConsumed, packingN
           {scanErr && <div className="text-[12px] text-[var(--aws-error)] mt-1">{scanErr}</div>}
           {/* Scan submit hidden when the role lacks material_scan/scan. */}
           {canScan ? (
-            <button type="button" className={`${btnCls} mt-2`} disabled={scanning} onClick={() => void scanBoxes()}>
+            <button type="button" className={`${btnCls} mt-2`} disabled={scanning || hold.packing} onClick={() => void scanBoxes()}
+              title={hold.packing ? "Link this order to an SO on SO Creation first" : undefined}>
               {scanning ? "Scanning…" : "Scan boxes"}
             </button>
           ) : null}
@@ -3735,6 +3757,9 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
   //   overview/close  → Cancel batch (the cancel route's own gate)
   const canEditAccounting = useHasPermission("production", "job_cards", "accounting", "edit");
   const canStartBatch = useHasPermission("production", "job_cards", "overview", "start");
+  // A Packing card whose order was made against a projection opens no batch
+  // until it is linked to an SO (lib/jobCardProjectionWait; the server 409s).
+  const packingHold = projectionHold(detail).packing;
   const canCompleteBatch = useHasPermission("production", "job_cards", "overview", "complete");
   const canCancelBatch = useHasPermission("production", "job_cards", "overview", "close");
 
@@ -6088,6 +6113,9 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
             the server refuses one (lib/job-card-batch): before the card is
             assigned, on a closed or cancelled card, and on a completed card
             for anyone but an admin adding a missed batch. */}
+        {packingHold && detail.projection_wait ? (
+          <ProjectionWaitBanner projectionId={detail.projection_wait.projection_id} />
+        ) : null}
         {openBatchOffered(detail.status, isAdmin) && canStartBatch ? (
           <div className="flex items-center gap-2 mb-3 flex-wrap">
             <label className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)] sm:w-[110px]">
@@ -6096,8 +6124,8 @@ function AccountingTab({ detail, onReload, onJumpToBoxes }: { detail: JobCardDet
             <button
               type="button"
               onClick={() => void doOpenBatch()}
-              disabled={batchActionBusy || submitting || lock.isLocked || lifecycleLocked}
-              title={lifecycleLocked ? "Start the job card first" : undefined}
+              disabled={batchActionBusy || submitting || lock.isLocked || lifecycleLocked || packingHold}
+              title={packingHold ? "Link this order to an SO on SO Creation first" : lifecycleLocked ? "Start the job card first" : undefined}
               className="h-7 max-sm:h-9 px-3 text-[11px] font-semibold rounded-[2px] border bg-[var(--aws-orange)] border-[var(--aws-orange-active)] text-white hover:bg-[var(--aws-orange-hover)] disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {batchActionBusy ? "…" : "Open Batch"}
