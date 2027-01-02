@@ -24,6 +24,8 @@ import { JC_LIST_PAGE_SIZE, SEARCH_DEBOUNCE_MS } from "@/lib/constants";
 import { friendlyApiError } from "@/lib/apiErrors";
 import { BackLink } from "@/components/BackLink";
 import { ActionButton, LockableButton } from "./_ActionButton";
+import { listFilterParams } from "./_listParams";
+import { AccountingExportError, exportJobCardAccounting } from "./_accountingExport";
 import {
   loadListCache,
   saveListCache,
@@ -408,11 +410,61 @@ function JobCardListingPageBody() {
   const [reloadKey, setReloadKey] = useState(0);
   const reload = () => setReloadKey((k) => k + 1);
 
+  // Export Excel — the Accounting Summary of every card the filters match.
+  // `exporting` is the progress (cards read / cards with a batch); null when idle.
+  const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null);
+  const [exportNote, setExportNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const exportAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => exportAbort.current?.abort(), []);
+
   // W4-MED-2 — derived guard for the date-range inputs. Both dates are
   // ISO YYYY-MM-DD strings so lexicographic compare matches chronological.
   // Used by the fetch effect to skip the network round-trip when the range
   // is inverted, and by the Date-to input to render an inline error.
   const dateRangeInvalid = !!dateFrom && !!dateTo && dateFrom > dateTo;
+
+  // The filters the list is showing right now (the debounced values, i.e.
+  // what was last fetched) for Export Excel. The fetch effect below passes the
+  // same values; keep the two in step.
+  const currentFilters = () => ({
+    entity, factory, floor, statusFilter,
+    soNumber: debouncedSoNumber, dateFrom, dateTo, teamLeader: debouncedTeamLeader,
+    pendingSignoff, search: debouncedSearch,
+  });
+
+  async function exportAccounting() {
+    if (exporting || dateRangeInvalid) return;
+    exportAbort.current?.abort();
+    const controller = new AbortController();
+    exportAbort.current = controller;
+    setExportNote(null);
+    setExporting({ done: 0, total: 0 });
+    try {
+      const r = await exportJobCardAccounting({
+        params: listFilterParams(currentFilters()),
+        signal: controller.signal,
+        onProgress: (done, total) => {
+          if (!controller.signal.aborted) setExporting({ done, total });
+        },
+      });
+      if (controller.signal.aborted) return;
+      const parts = [`Exported ${r.exported} job card${r.exported === 1 ? "" : "s"}.`];
+      if (r.noBatch) parts.push(`${r.noBatch} with no production batch yet left out.`);
+      if (r.failed.length) parts.push(`Couldn't read ${r.failed.join(", ")} — try again for those.`);
+      setExportNote({ ok: r.failed.length === 0, text: parts.join(" ") });
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      setExportNote({
+        ok: false,
+        text: e instanceof AccountingExportError ? e.message : `Export failed: ${friendlyApiError(e)}`,
+      });
+    } finally {
+      if (exportAbort.current === controller) {
+        exportAbort.current = null;
+        setExporting(null);
+      }
+    }
+  }
 
   // Hydration guard. The state above is seeded from a sessionStorage cache
   // (the `cache` lazy-init) that only exists on the client, so rendering it on
@@ -535,35 +587,13 @@ function JobCardListingPageBody() {
       // Free-text search routes through the unpaginated /search endpoint;
       // when the search box is empty we hit the paginated list instead.
       const useSearch = !!debouncedSearch;
-      const params = new URLSearchParams();
-      if (entity) params.set("entity", entity);
-      if (factory) params.set("factory", factory);
-      if (floor) params.set("floor", floor);
-      if (statusFilter.length) params.set("status", statusFilter.join(","));
-      // C2 (Wave 4) — extra v2 query params. Server allows so_number,
-      // date_from / date_to (YYYY-MM-DD), and customer-style free text
-      // filters. team_leader uses the `customer` param's adjacent
-      // assigned-to-team-leader filter when surfaced via the search box;
-      // dedicated team_leader filter is appended via the search `q`
-      // fallback when populated and the list endpoint doesn't accept it
-      // directly (current backend signature exposes so_number / customer
-      // / date_* / floor / machine_id; team-leader filtering rides via
-      // `customer` as a free-text match the same way the legacy frontend
-      // did).
-      if (debouncedSoNumber) params.set("so_number", debouncedSoNumber);
-      if (dateFrom) params.set("date_from", dateFrom);
-      if (dateTo) params.set("date_to", dateTo);
-      // Team-leader filter — surfaced for admin / plant_manager only via
-      // the toolbar. When populated we pass it as a search hint; the
-      // server's /job-cards-v2 endpoint maps the column on its end.
-      if (debouncedTeamLeader) params.set("customer", debouncedTeamLeader);
-      // Pending sign-off only applies to the paginated list — the /search
-      // endpoint doesn't accept `pendency`. ponytail: dropped during free-text
-      // search; wire into /search if operators need both at once.
-      if (pendingSignoff && !useSearch) params.set("pendency", "pending_signoff");
-      if (useSearch) {
-        params.set("q", debouncedSearch);
-      } else {
+      // Shared with Export Excel (./_listParams) so the export matches the list.
+      const params = listFilterParams({
+        entity, factory, floor, statusFilter,
+        soNumber: debouncedSoNumber, dateFrom, dateTo, teamLeader: debouncedTeamLeader,
+        pendingSignoff, search: debouncedSearch,
+      });
+      if (!useSearch) {
         params.set("page", String(page));
         params.set("page_size", String(pageSize));
       }
@@ -723,6 +753,25 @@ function JobCardListingPageBody() {
               </svg>
               {loading ? "Refreshing…" : "Refresh"}
             </button>
+            {/* Accounting Summary of every job card these filters match (all
+                pages), one row per material, FG article first. */}
+            <button
+              type="button"
+              onClick={() => void exportAccounting()}
+              disabled={!!exporting || dateRangeInvalid}
+              title="Download the Accounting Summary of the job cards these filters match"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 max-md:py-2 text-[12px] border border-[var(--aws-border)] rounded hover:border-[var(--aws-navy)] disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"
+                fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 3v12" />
+                <path d="m7 10 5 5 5-5" />
+                <path d="M5 21h14" />
+              </svg>
+              {exporting
+                ? exporting.total ? `Exporting ${exporting.done}/${exporting.total}…` : "Exporting…"
+                : "Export Excel"}
+            </button>
             {/* Gated on isAdmin to match the Summary page's own access rule —
                 offering a link that only lands on "Access restricted" is worse
                 than not offering it. */}
@@ -790,6 +839,22 @@ function JobCardListingPageBody() {
             ) : null}
           </div>
         </div>
+
+        {exportNote ? (
+          <div
+            role="status"
+            className={`mb-4 border text-[12px] px-3 py-2 rounded-sm flex items-start gap-2 ${
+              exportNote.ok
+                ? "border-[var(--aws-border)] bg-[#f2fcf3] text-[var(--text-primary)]"
+                : "border-[var(--aws-error)] bg-[#fff5f5] text-[var(--aws-error)]"
+            }`}
+          >
+            <span className="flex-1">{exportNote.text}</span>
+            <button type="button" onClick={() => setExportNote(null)} aria-label="Dismiss" className="px-1 leading-none hover:opacity-70">
+              ×
+            </button>
+          </div>
+        ) : null}
 
         {!userScope.isAdmin && userScope.warehouses.length > 0 ? (
           <div className="mb-4 border border-[var(--aws-border)] bg-[#f1faff] text-[12px] text-[var(--text-primary)] px-3 py-2 rounded-sm flex items-center gap-2">
